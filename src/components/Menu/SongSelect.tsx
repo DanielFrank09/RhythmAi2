@@ -472,7 +472,29 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
       {/* ── Top bar: site name + tabs + settings ── */}
       <nav className="mb-10 flex flex-wrap items-center gap-4">
-        <h1 className="mr-6 text-xl font-bold tracking-tight text-white">Rhythm&nbsp;Game</h1>
+        <h1
+          className="mr-6 text-xl font-bold tracking-tight text-white cursor-pointer"
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            // If this component is visible, clicking the title should refresh
+            // the page so the app returns to the menu / reloads state.
+            try {
+              window.location.reload();
+            } catch (err) {
+              // Fallback: set location.href
+              window.location.href = window.location.href;
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              window.location.reload();
+            }
+          }}
+        >
+          Rhythm&nbsp;Game
+        </h1>
 
         {TAB_OPTIONS.map((tab) => {
           const isActive = tab.id === activeTab;
