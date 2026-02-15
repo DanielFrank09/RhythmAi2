@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, type DragEvent } from 'react';
 import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
-import { loadBuilderMaps, type BuiltMapData } from './MapBuilder';
+import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuilder';
 import { AudioEngine } from '../../audio/AudioEngine';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
@@ -445,6 +445,27 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     }
   }, [selectedSongId]);
 
+  const handleDeleteBuiltMap = useCallback(async (songId: string) => {
+    const confirmMsg = 'Are you sure you want to delete this map permanently? This cannot be undone.';
+    if (!window.confirm(confirmMsg)) return;
+
+    try {
+      await deleteBuilderMap(songId);
+      // Remove from built maps state
+      setBuiltMaps((prev) => prev.filter((m) => m.id !== songId));
+      // Also remove any personal song entries with same id
+      setPersonalSongs((prev) => prev.filter((s) => s.id !== songId));
+
+      if (selectedSongId === songId) {
+        setSelectedSongId(null);
+        setSelectedDifficulty(null);
+      }
+    } catch (err) {
+      console.error('Failed to delete built map:', err);
+      alert('Failed to delete map. See console for details.');
+    }
+  }, [selectedSongId]);
+
   /* ── Render ────────────────────────────────────────────────────────── */
   return (
     <div className={`menu-root ${menuLightMode ? 'menu-root--light' : ''} flex min-h-screen w-full flex-col bg-game-bg px-6 py-6 md:px-10 lg:px-16`}>
@@ -618,17 +639,31 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                             Edit
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleRemovePersonalSong(song.id);
-                          }}
-                          className="rounded-md border border-red-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-red-300 transition hover:border-red-400 hover:text-red-200"
-                          aria-label={`Remove ${song.name}`}
-                        >
-                          Remove
-                        </button>
+                        {isBuilt && builtMap ? (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleDeleteBuiltMap(song.id);
+                            }}
+                            className="rounded-md border border-red-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-red-300 transition hover:border-red-400 hover:text-red-200"
+                            aria-label={`Delete ${song.name}`}
+                          >
+                            Delete
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleRemovePersonalSong(song.id);
+                            }}
+                            className="rounded-md border border-red-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-red-300 transition hover:border-red-400 hover:text-red-200"
+                            aria-label={`Remove ${song.name}`}
+                          >
+                            Remove
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
