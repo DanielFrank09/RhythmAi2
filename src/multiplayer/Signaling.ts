@@ -1,0 +1,122 @@
+// Minimal WebSocket signaling + WebRTC peer manager
+export type SignalHandler = (type: string, payload: any, from?: string) => void;
+
+export class SignalingClient {
+  ws: WebSocket | null = null;
+  id: string | null = null;
+  room: string | null = null;
+  handlers: SignalHandler[] = [];
+  peers: Map<string, RTCPeerConnection> = new Map();
+  dataChannels: Map<string, RTCDataChannel> = new Map();
+
+  constructor(public url = 'ws://localhost:8888') {}
+
+  connect() {
+    this.ws = new WebSocket(this.url);
+    this.ws.onopen = () => console.log('signaling connected');
+    this.ws.onmessage = (ev) => this._onMessage(ev.data);
+  }
+
+  _onMessage(raw: any) {
+    let msg: any;
+    try { msg = JSON.parse(raw); } catch { return; }
+    const { type } = msg;
+    if (type === 'created' || type === 'joined') {
+      this.id = msg.id;
+      this.room = msg.room;
+    }
+    if (type === 'peer-joined') {
+      this._handlePeerJoined(msg.id);
+    }
+    if (type === 'peer-left') {
+      this._handlePeerLeft(msg.id);
+    }
+    if (type === 'signal') {
+      const from = msg.from;
+      const payload = msg.payload;
+      this._handleSignal(from, payload);
+    }
+  }
+
+  createRoom() {
+    this.ws?.send(JSON.stringify({ type: 'create' }));
+  }
+
+  joinRoom(code: string) {
+    this.ws?.send(JSON.stringify({ type: 'join', room: code }));
+  }
+
+  sendSignal(to: string, payload: any) {
+    this.ws?.send(JSON.stringify({ type: 'signal', to, payload }));
+  }
+
+  onMessage(h: SignalHandler) { this.handlers.push(h); }
+
+  _handlePeerJoined(peerId: string) {
+    // If we're the existing client, initiate connection
+    // create peer connection and datachannel
+    const pc = new RTCPeerConnection();
+    const dc = pc.createDataChannel('rhythm');
+    this._setupDataChannel(dc, peerId);
+    this._setupPeer(pc, peerId);
+    pc.createOffer().then((o) => pc.setLocalDescription(o).then(() => {
+      this.sendSignal(peerId, { type: 'offer', sdp: pc.localDescription });
+    }));
+  }
+
+  _handlePeerLeft(id: string) {
+    const pc = this.peers.get(id);
+    pc?.close();
+    this.peers.delete(id);
+    this.dataChannels.delete(id);
+    for (const h of this.handlers) h('peer-left', { id }, id);
+  }
+
+  async _handleSignal(from: string, payload: any) {
+    if (payload.type === 'offer') {
+      const pc = new RTCPeerConnection();
+      this._setupPeer(pc, from);
+      pc.ondatachannel = (ev) => this._setupDataChannel(ev.channel, from);
+      await pc.setRemoteDescription(payload.sdp);
+      const ans = await pc.createAnswer();
+      await pc.setLocalDescription(ans);
+      this.sendSignal(from, { type: 'answer', sdp: pc.localDescription });
+    } else if (payload.type === 'answer') {
+      const pc = this.peers.get(from);
+      if (!pc) return;
+      await pc.setRemoteDescription(payload.sdp);
+    } else if (payload.type === 'ice') {
+      const pc = this.peers.get(from);
+      if (pc) pc.addIceCandidate(payload.cand).catch(() => {});
+    }
+  }
+
+  _setupPeer(pc: RTCPeerConnection, peerId: string) {
+    this.peers.set(peerId, pc);
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) this.sendSignal(peerId, { type: 'ice', cand: ev.candidate });
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') {
+        for (const h of this.handlers) h('peer-connected', { id: peerId }, peerId);
+      }
+    };
+  }
+
+  _setupDataChannel(dc: RTCDataChannel, peerId: string) {
+    this.dataChannels.set(peerId, dc);
+    dc.onopen = () => console.log('dc open', peerId);
+    dc.onmessage = (ev) => {
+      let d = null;
+      try { d = JSON.parse(ev.data); } catch {}
+      for (const h of this.handlers) h('data', d, peerId);
+    };
+  }
+
+  broadcastData(obj: any) {
+    const s = JSON.stringify(obj);
+    for (const dc of this.dataChannels.values()) {
+      if (dc.readyState === 'open') dc.send(s);
+    }
+  }
+}

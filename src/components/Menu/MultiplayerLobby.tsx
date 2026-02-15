@@ -1,90 +1,100 @@
-import { memo, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
+import { SignalingClient } from '../../multiplayer/Signaling';
 
-interface MultiplayerLobbyProps {
-  onCreateGame: () => void;
-  onJoinGame: (code: string) => void;
-  onBack: () => void;
-  isConnecting: boolean;
-  error: string | null;
+interface Props {
+  onClose?: () => void;
 }
 
-export const MultiplayerLobby = memo<MultiplayerLobbyProps>(({
-  onCreateGame,
-  onJoinGame,
-  onBack,
-  isConnecting,
-  error,
-}) => {
-  const [joinCode, setJoinCode] = useState('');
-  const [mode, setMode] = useState<'choose' | 'join'>('choose');
+export const MultiplayerLobby: React.FC<Props> = ({ onClose }) => {
+  const [client] = useState(() => new SignalingClient());
+  const [room, setRoom] = useState<string | null>(null);
+  const [players, setPlayers] = useState<string[]>([]);
+  const [logs, setLogs] = useState<string[]>([]);
+  const [connected, setConnected] = useState(false);
 
-  const handleJoin = useCallback(() => {
-    const code = joinCode.trim().toUpperCase();
-    if (code.length >= 4) {
-      onJoinGame(code);
-    }
-  }, [joinCode, onJoinGame]);
+  useEffect(() => {
+    client.connect();
+    client.onMessage((type, payload, from) => {
+      if (type === 'peer-connected') {
+        setPlayers((p) => [...p, payload.id]);
+      }
+      if (type === 'data') {
+        if (payload?.cmd === 'start') {
+          setLogs((l) => [...l, `Start received from ${from}`]);
+        }
+      }
+    });
+    return () => {};
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleJoin();
-  }, [handleJoin]);
+  const handleCreate = () => {
+    client.createRoom();
+    client.ws!.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'created') {
+        setRoom(m.room);
+        setConnected(true);
+        setLogs((l) => [...l, `Created room ${m.room}`]);
+      }
+      if (m.type === 'peer-joined') setPlayers((p) => [...p, m.id]);
+    };
+  };
+
+  const handleJoin = (code: string) => {
+    client.joinRoom(code);
+    client.ws!.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'joined') {
+        setRoom(m.room);
+        setConnected(true);
+        setLogs((l) => [...l, `Joined room ${m.room}`]);
+      }
+      if (m.type === 'peer-joined') setPlayers((p) => [...p, m.id]);
+    };
+  };
+
+  const handleStart = () => {
+    client.broadcastData({ cmd: 'start', ts: Date.now() });
+    setLogs((l) => [...l, 'Started game (broadcast)']);
+  };
 
   return (
-    <div className="mp-lobby">
-      <h2 className="mp-lobby__title">Multiplayer</h2>
+    <div className="builder-overlay">
+      <div className="builder-upload-panel" style={{ width: 640 }}>
+        <button className="builder-close-btn" onClick={onClose}>✕</button>
+        <h2 className="builder-title">Multiplayer Lobby</h2>
 
-      {error && <div className="mp-lobby__error">{error}</div>}
-
-      {mode === 'choose' && !isConnecting && (
-        <div className="mp-lobby__choices">
-          <button className="btn btn-success mp-lobby__btn" onClick={onCreateGame}>
-            Create Game
-          </button>
-          <button className="btn mp-lobby__btn" onClick={() => setMode('join')}>
-            Join Game
-          </button>
-          <button className="btn mp-lobby__btn mp-lobby__btn--back" onClick={onBack}>
-            Back
-          </button>
-        </div>
-      )}
-
-      {mode === 'join' && !isConnecting && (
-        <div className="mp-lobby__join">
-          <p className="mp-lobby__hint">Enter the room code from your friend</p>
-          <input
-            className="mp-lobby__input"
-            type="text"
-            maxLength={6}
-            placeholder="ABCD12"
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-            onKeyDown={handleKeyDown}
-            autoFocus
-          />
-          <div className="mp-lobby__join-actions">
-            <button
-              className="btn btn-success"
-              onClick={handleJoin}
-              disabled={joinCode.trim().length < 4}
-            >
-              Connect
-            </button>
-            <button className="btn" onClick={() => setMode('choose')}>
-              Back
-            </button>
+        {!room && (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="builder-toolbar-btn" onClick={handleCreate}>Create Room</button>
+            <input placeholder="Room code" id="joinCode" />
+            <button className="builder-toolbar-btn" onClick={() => {
+              const v = (document.getElementById('joinCode') as HTMLInputElement).value.trim();
+              if (v) handleJoin(v.toUpperCase());
+            }}>Join Room</button>
           </div>
-        </div>
-      )}
+        )}
 
-      {isConnecting && (
-        <div className="mp-lobby__connecting">
-          <div className="loading__spinner" />
-          <p>Connecting...</p>
-        </div>
-      )}
+        {room && (
+          <>
+            <p>Room code: <strong>{room}</strong></p>
+            <p>Players: {players.length + 1} (you + {players.length})</p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="builder-toolbar-btn" onClick={handleStart} disabled={!connected}>Start</button>
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <strong>Log</strong>
+              <div style={{ maxHeight: 160, overflow: 'auto', background: '#0f1724', padding: 8 }}>
+                {logs.map((l, i) => <div key={i}>{l}</div>)}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
-});
+};
 
-MultiplayerLobby.displayName = 'MultiplayerLobby';
+export default MultiplayerLobby;
+ 
