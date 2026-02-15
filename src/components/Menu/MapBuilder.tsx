@@ -192,6 +192,8 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   const [scrollLeft, setScrollLeft] = useState(0);
   const [pxPerSec, setPxPerSec] = useState(PIXELS_PER_SECOND);
   const [snapDivIdx, setSnapDivIdx] = useState(3); // default 1/4 beat (index 3 in new array)
+  const [snapHeld, setSnapHeld] = useState(false); // transient hold-T override
+  const prevNonZeroSnapRef = useRef<number | null>(3);
   const [bpm, setBpm] = useState(120);
   const [holdMode, setHoldMode] = useState(false);
   const [holdDuration, setHoldDuration] = useState(0.5);
@@ -213,11 +215,24 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   const canCopy = selectedNoteIdx !== null && selectedNoteIdx >= 0 && selectedNoteIdx < notes.length;
   const canPaste = copiedNotes.length > 0;
   const totalWidth = useMemo(() => duration * pxPerSec, [duration, pxPerSec]);
+  // Remember last non-zero snap selection so holding T can enable it when Snap is currently Off
+  useEffect(() => {
+    if (SNAP_DIVISIONS[snapDivIdx] !== 0) prevNonZeroSnapRef.current = snapDivIdx;
+  }, [snapDivIdx]);
+
+  // effective snap index respects transient hold state: holding 'T' toggles snap on/off
+  const effectiveSnapDivIdx = useMemo(() => {
+    if (!snapHeld) return snapDivIdx;
+    // when held, invert on/off: if currently off (0) use previous non-zero, else force Off
+    if (SNAP_DIVISIONS[snapDivIdx] === 0) return prevNonZeroSnapRef.current ?? 3;
+    return 0;
+  }, [snapDivIdx, snapHeld]);
+
   const snapInterval = useMemo(() => {
-    const div = SNAP_DIVISIONS[snapDivIdx];
+    const div = SNAP_DIVISIONS[effectiveSnapDivIdx];
     if (!div) return 0; // 0 means snapping is off
     return 60 / bpm / div;
-  }, [bpm, snapDivIdx]);
+  }, [bpm, effectiveSnapDivIdx]);
 
   const snapTime = useCallback(
     (t: number) => {
@@ -430,7 +445,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   useEffect(() => {
     if (phase !== 'editor') return;
 
-    const handleKey = (e: KeyboardEvent) => {
+    const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
       if (e.code === 'Space') {
@@ -469,8 +484,24 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       }
     };
 
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'KeyT') setSnapHeld(false);
+    };
+
+    const onDown = (e: KeyboardEvent) => {
+      // reuse existing key handling
+      handleKeyDown(e);
+      if (e.code === 'KeyT' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
+        setSnapHeld(true);
+      }
+    };
+
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', handleKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
   }, [
     phase,
     isPlaying,
@@ -890,6 +921,9 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
               onChange={(e) => setBpm(Math.max(30, Math.min(300, Number(e.target.value) || 120)))}
             />
           </label>
+          <span className="builder-snap-hint" style={{ marginLeft: 8, color: '#9fb0c8', fontSize: 12 }}>
+            {SNAP_DIVISIONS[snapDivIdx] === 0 ? 'Hold T to snap' : 'Hold T to disable snap'}
+          </span>
 
           
 
