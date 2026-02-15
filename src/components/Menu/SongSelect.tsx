@@ -1,6 +1,7 @@
-import { memo, useCallback, useMemo, useState, useEffect, type ChangeEvent, type DragEvent } from 'react';
+import { useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, type DragEvent } from 'react';
 import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
 import { loadBuilderMaps, type BuiltMapData } from './MapBuilder';
+import { AudioEngine } from '../../audio/AudioEngine';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
 type SongTab = 'builtin' | 'personal' | 'youtube' | 'yt-mp3';
@@ -182,13 +183,18 @@ const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
 };
 
 /* ── Component ────────────────────────────────────────────────────────── */
-export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuLightMode = false, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder }) => {
+export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuLightMode = false, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder }: SongSelectProps) => {
   const [activeTab, setActiveTab] = useState<SongTab>('builtin');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty | null>(null);
   const [personalSongs, setPersonalSongs] = useState<SongEntry[]>([]);
   const [builtMaps, setBuiltMaps] = useState<BuiltMapData[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
+
+  // Demo playback
+  const demoAudioEngineRef = useRef<AudioEngine | null>(null);
+  const demoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [demoPlayingSongId, setDemoPlayingSongId] = useState<string | null>(null);
 
   // Load personal songs from IndexedDB on mount
   useEffect(() => {
@@ -202,6 +208,16 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
     loadBuilderMaps()
       .then((maps) => setBuiltMaps(maps.filter((m) => m.isFinished)))
       .catch(console.error);
+  }, []);
+
+  // Cleanup demo audio engine on unmount
+  useEffect(() => {
+    return () => {
+      if (demoTimeoutRef.current) {
+        clearTimeout(demoTimeoutRef.current);
+      }
+      demoAudioEngineRef.current?.dispose();
+    };
   }, []);
 
   // Save personal songs to IndexedDB whenever they change
@@ -257,6 +273,72 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
     setSelectedSongId(null);
     setSelectedDifficulty(null);
   }, []);
+
+  const playDemo = useCallback(async (song: SongEntry) => {
+    // Stop any existing demo
+    if (demoTimeoutRef.current) {
+      clearTimeout(demoTimeoutRef.current);
+      demoTimeoutRef.current = null;
+    }
+    demoAudioEngineRef.current?.stop();
+    demoAudioEngineRef.current?.dispose();
+    demoAudioEngineRef.current = null;
+    setDemoPlayingSongId(null);
+
+    try {
+      // Create new demo engine
+      const demoEngine = new AudioEngine({ volume: 0.3 }); // Lower volume for demo
+      demoAudioEngineRef.current = demoEngine;
+
+      // Load the song
+      if (song.file) {
+        await demoEngine.load(song.file);
+      } else if (song.path) {
+        const response = await fetch(song.path);
+        if (!response.ok) return;
+        const blob = await response.blob();
+        const file = new File([blob], song.path.split('/').pop() ?? 'song.mp3', { type: blob.type || 'audio/mpeg' });
+        await demoEngine.load(file);
+      } else {
+        return; // No audio source
+      }
+
+      // Seek to a good demo position (random between 20% and 80% of song duration)
+      const duration = demoEngine.getDuration();
+      const minPosition = duration * 0.2;
+      const maxPosition = duration * 0.8;
+      const demoStart = minPosition + Math.random() * (maxPosition - minPosition);
+      demoEngine.seek(demoStart);
+
+      // Set playing state
+      setDemoPlayingSongId(song.id);
+
+      // Play for 15 seconds
+      await demoEngine.play();
+
+      // Stop after 15 seconds
+      demoTimeoutRef.current = setTimeout(() => {
+        demoEngine.stop();
+        demoEngine.dispose();
+        demoAudioEngineRef.current = null;
+        demoTimeoutRef.current = null;
+        setDemoPlayingSongId(null);
+      }, 15000);
+
+    } catch (error) {
+      console.error('Failed to play demo:', error);
+      demoAudioEngineRef.current?.dispose();
+      demoAudioEngineRef.current = null;
+      setDemoPlayingSongId(null);
+    }
+  }, []);
+
+  const handleSongSelect = useCallback((song: SongEntry) => {
+    setSelectedSongId(song.id);
+    setSelectedDifficulty(null);
+    // Play demo
+    playDemo(song);
+  }, [playDemo]);
 
   const addPersonalFiles = useCallback((files: File[]) => {
     const audioFiles = files.filter((file) => file.type.startsWith('audio/'));
@@ -473,11 +555,12 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
                 const isPersonal = song.source === 'personal';
                 const isBuilt = builtSongIds?.has(song.id) ?? false;
                 const builtMap = builtMapLookup.get(song.id);
+                const isDemoPlaying = demoPlayingSongId === song.id;
 
                 return (
                   <div key={song.id} className="relative max-w-[320px] w-full">
                     <button
-                      onClick={() => setSelectedSongId(song.id)}
+                      onClick={() => handleSongSelect(song)}
                       className={`
                         song-card ${isSelected ? 'song-card--selected' : ''}
                         group relative rounded-xl border-2 bg-white px-5 py-5
@@ -488,6 +571,7 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
                         ${isSelected
                           ? 'border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
                           : 'border-black/80 hover:border-black'}
+                        ${isDemoPlaying ? 'ring-2 ring-green-400 ring-offset-2 ring-offset-game-bg' : ''}
                       `}
                       style={{
                         minHeight: '80px'
@@ -497,6 +581,7 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
                       <span className="block text-base font-black leading-tight pr-20" style={{ fontFamily: 'Comic Sans MS, Chalkboard SE, Comic Neue, cursive' }}>{song.name}</span>
                       <div className="mt-2 flex items-center gap-2 flex-wrap">
                         {isBuilt && <span className="built-badge">Built</span>}
+                        {isDemoPlaying && <span className="demo-badge">▶️ DEMO</span>}
                         {hardestCleared && (
                           <span
                             className={`inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${HARDEST_DIFFICULTY_STYLES[hardestCleared]}`}
@@ -603,6 +688,6 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
       </div>
     </div>
   );
-});
+};
 
 SongSelect.displayName = 'SongSelect';

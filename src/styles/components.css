@@ -928,10 +928,19 @@
 
 .pause-menu-actions {
   position: absolute;
-  top: 58%;
+  /* place top slightly below the "Press Escape to resume" line which
+     is drawn at center + 40px in the canvas. We set the top to center + 70px
+     so the buttons sit underneath with comfortable spacing. */
+  top: calc(50% + 70px);
   left: 50%;
-  transform: translate(-50%, -50%);
+  /* translate only horizontally so the element's top starts at the calculated
+     vertical position instead of centering vertically */
+  transform: translateX(-50%);
   z-index: 55;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  align-items: center;
 }
 
 .pause-menu-return {
@@ -2907,6 +2916,33 @@
   background: #3b82f6;
   border-radius: 6px;
   line-height: 1.4;
+}
+
+/* ── Demo badge (for song cards when demo is playing) ── */
+
+.demo-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #fff;
+  background: #10b981;
+  border-radius: 6px;
+  line-height: 1.4;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
 }
 
 /* ── Menu light mode (menu only, not gameplay) ── */

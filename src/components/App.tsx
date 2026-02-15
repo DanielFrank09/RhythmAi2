@@ -930,6 +930,7 @@ export function App() {
         {appState === 'playing' && isPaused && (
           <div className="pause-menu-actions">
             <button className="btn" onClick={handleMainMenu}>Return to Menu</button>
+            <button className="btn" onClick={handleRestart}>Retry</button>
           </div>
         )}
         {appState === 'game-over' && (
