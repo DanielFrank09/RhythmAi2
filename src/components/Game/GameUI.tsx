@@ -19,6 +19,7 @@ const PERFECT_HIT_SOUND_OPTIONS: Array<{ value: PerfectHitSound; label: string }
 interface GameUIProps {
   score: ScoreState;
   progress: number;
+  health: number;
   lastJudgment: HitJudgment | 'miss' | null;
   judgmentKey: number;
   lastPoints: number;
@@ -38,10 +39,17 @@ interface GameUIProps {
   onPerfectHitSoundChange: (sound: PerfectHitSound) => void;
 }
 
-export const GameUI = memo<GameUIProps>(({ score, progress, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, musicVolume, sfxVolume, perfectHitSound, leaderboardRuns, onMusicVolumeChange, onSfxVolumeChange, onPerfectHitSoundChange }) => {
+export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, musicVolume, sfxVolume, perfectHitSound, leaderboardRuns, onMusicVolumeChange, onSfxVolumeChange, onPerfectHitSoundChange }) => {
   const isSlava = songName.toLowerCase().includes('tel_aviv') || songName.toLowerCase().includes('slava');
+  const clampedHealth = Math.max(0, Math.min(1, health));
   return (
     <div className="game__ui">
+      <div className="health-bar" aria-label="Health bar">
+        <div
+          className="health-bar__fill"
+          style={{ width: `${clampedHealth * 100}%` }}
+        />
+      </div>
       <Scoreboard score={score} />
       <ComboDisplay combo={score.combo} />
       <HitFeedback 

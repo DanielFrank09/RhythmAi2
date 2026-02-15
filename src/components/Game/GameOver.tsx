@@ -4,11 +4,12 @@ import { RankDisplay } from './RankDisplay';
 
 interface GameOverProps {
   score: ScoreState;
+  outcome: 'win' | 'lose';
   onRestart: () => void;
   onMainMenu: () => void;
 }
 
-export const GameOver = memo<GameOverProps>(({ score, onRestart, onMainMenu }) => {
+export const GameOver = memo<GameOverProps>(({ score, outcome, onRestart, onMainMenu }) => {
   const totalNotes = score.judgments.perfect + score.judgments.good + score.judgments.miss;
   const hitRate = totalNotes > 0
     ? ((score.judgments.perfect + score.judgments.good) / totalNotes) * 100
@@ -16,7 +17,7 @@ export const GameOver = memo<GameOverProps>(({ score, onRestart, onMainMenu }) =
 
   return (
     <div className="game-over">
-      <h1 className="game-over__title">Game Complete!</h1>
+      <h1 className="game-over__title">{outcome === 'lose' ? 'Lose' : 'Game Complete!'}</h1>
 
       <RankDisplay accuracy={score.accuracy} />
 
@@ -68,7 +69,7 @@ export const GameOver = memo<GameOverProps>(({ score, onRestart, onMainMenu }) =
           Play Again
         </button>
         <button className="btn" onClick={onMainMenu}>
-          Main Menu
+          Return
         </button>
       </div>
     </div>

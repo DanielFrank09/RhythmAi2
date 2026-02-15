@@ -10,12 +10,57 @@ import '../styles/global.css';
 import '../styles/components.css';
 
 type AppState = 'menu' | 'loading' | 'playing' | 'game-over';
+type GameOutcome = 'win' | 'lose';
+
+const MISS_HEALTH_DELTA = -0.12;
+const GOOD_HEALTH_DELTA = Math.abs(MISS_HEALTH_DELTA) / 3;
+const PERFECT_HEALTH_DELTA = (Math.abs(MISS_HEALTH_DELTA) * 2) / 3;
 
 interface SongBestRecord {
   songId: string;
   songName: string;
-  bestScore: number;
-  bestAccuracy: number;
+  byDifficulty: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number }>>;
+}
+
+interface LegacySongBestRecord {
+  songId?: string;
+  songName?: string;
+  bestScore?: number;
+  bestAccuracy?: number;
+}
+
+function normalizeSongBestRecords(raw: unknown): Record<string, SongBestRecord> {
+  if (!raw || typeof raw !== 'object') return {};
+
+  const output: Record<string, SongBestRecord> = {};
+  for (const [songId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+
+    const entry = value as SongBestRecord & LegacySongBestRecord;
+    if (entry.byDifficulty && typeof entry.byDifficulty === 'object') {
+      output[songId] = {
+        songId,
+        songName: typeof entry.songName === 'string' ? entry.songName : songId,
+        byDifficulty: entry.byDifficulty,
+      };
+      continue;
+    }
+
+    if (typeof entry.bestScore === 'number' && typeof entry.bestAccuracy === 'number') {
+      output[songId] = {
+        songId,
+        songName: typeof entry.songName === 'string' ? entry.songName : songId,
+        byDifficulty: {
+          easy: {
+            bestScore: entry.bestScore,
+            bestAccuracy: entry.bestAccuracy,
+          },
+        },
+      };
+    }
+  }
+
+  return output;
 }
 
 const INITIAL_SCORE: ScoreState = {
@@ -76,10 +121,12 @@ export function App() {
   const [lastMultiplier, setLastMultiplier] = useState(1);
   const [currentSongName, setCurrentSongName] = useState('');
   const [isPaused, setIsPaused] = useState(false);
+  const [health, setHealth] = useState(1);
+  const [gameOutcome, setGameOutcome] = useState<GameOutcome>('win');
   const [songBestRecords, setSongBestRecords] = useState<Record<string, SongBestRecord>>(() => {
     try {
       const raw = localStorage.getItem('songBestRecords');
-      return raw ? JSON.parse(raw) : {};
+      return raw ? normalizeSongBestRecords(JSON.parse(raw)) : {};
     } catch {
       return {};
     }
@@ -87,6 +134,9 @@ export function App() {
 
   const scoreRef = useRef<ScoreState>(score);
   const progressRef = useRef<number>(0);
+  const healthRef = useRef<number>(1);
+  const gameOutcomeRef = useRef<GameOutcome>('win');
+  const failTriggeredRef = useRef(false);
   const currentSongRef = useRef<{ file: File; difficulty: Difficulty; beatmap: GeneratedBeatmap; songId: string; songName: string } | null>(null);
   const currentSongMetaRef = useRef<{ songId: string; songName: string } | null>(null);
   const uiIntervalRef = useRef<number | null>(null);
@@ -94,6 +144,26 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('songBestRecords', JSON.stringify(songBestRecords));
   }, [songBestRecords]);
+
+  const applyHealthDelta = useCallback((delta: number, engine: GameEngine) => {
+    if (failTriggeredRef.current) return;
+
+    const nextHealth = Math.max(0, Math.min(1, healthRef.current + delta));
+    healthRef.current = nextHealth;
+    setHealth(nextHealth);
+
+    if (nextHealth <= 0) {
+      failTriggeredRef.current = true;
+      gameOutcomeRef.current = 'lose';
+      setGameOutcome('lose');
+      if (uiIntervalRef.current !== null) {
+        cancelAnimationFrame(uiIntervalRef.current);
+        uiIntervalRef.current = null;
+      }
+      audioEngineRef.current?.stop();
+      engine.endGame();
+    }
+  }, []);
 
   // ── Helper: attach event listeners to a game engine ────────────────────
   const attachListeners = useCallback((engine: GameEngine) => {
@@ -114,6 +184,12 @@ export function App() {
         setLastMultiplier(multiplier);
         return newKey;
       });
+
+      if (judgment === HitJudgment.PERFECT) {
+        applyHealthDelta(PERFECT_HEALTH_DELTA, engine);
+      } else {
+        applyHealthDelta(GOOD_HEALTH_DELTA, engine);
+      }
     });
 
     engine.on(GameEvent.NOTE_MISS, () => {
@@ -124,6 +200,8 @@ export function App() {
         setLastMultiplier(0);
         return newKey;
       });
+
+      applyHealthDelta(MISS_HEALTH_DELTA, engine);
     });
 
     engine.on(GameEvent.STATE_CHANGE, (payload: unknown) => {
@@ -136,14 +214,17 @@ export function App() {
       const copy = { ...score, judgments: { ...score.judgments } };
       scoreRef.current = copy;
       setScore(copy);
+      const isLoss = gameOutcomeRef.current === 'lose';
       const meta = currentSongMetaRef.current;
-      if (meta) {
+      const activeDifficulty = currentSongRef.current?.difficulty;
+      if (!isLoss && meta && activeDifficulty) {
         setSongBestRecords((prev) => {
           const existing = prev[meta.songId];
+          const existingForDifficulty = existing?.byDifficulty?.[activeDifficulty];
           const isBetter =
-            !existing ||
-            copy.score > existing.bestScore ||
-            (copy.score === existing.bestScore && copy.accuracy > existing.bestAccuracy);
+            !existingForDifficulty ||
+            copy.score > existingForDifficulty.bestScore ||
+            (copy.score === existingForDifficulty.bestScore && copy.accuracy > existingForDifficulty.bestAccuracy);
 
           if (!isBetter) return prev;
 
@@ -152,8 +233,13 @@ export function App() {
             [meta.songId]: {
               songId: meta.songId,
               songName: meta.songName,
-              bestScore: copy.score,
-              bestAccuracy: copy.accuracy,
+              byDifficulty: {
+                ...(existing?.byDifficulty ?? {}),
+                [activeDifficulty]: {
+                  bestScore: copy.score,
+                  bestAccuracy: copy.accuracy,
+                },
+              },
             },
           };
         });
@@ -161,7 +247,7 @@ export function App() {
       setIsPaused(false);
       setAppState('game-over');
     });
-  }, []);
+  }, [applyHealthDelta]);
 
   // ── Helper: create a fresh GameEngine (needs canvas to be mounted) ─────
   const createGameEngine = useCallback((audioEngine: AudioEngine): GameEngine | null => {
@@ -243,6 +329,11 @@ export function App() {
       setBeatmapProgress(0);
       setCurrentSongName(songName);
       currentSongMetaRef.current = { songId, songName };
+      setHealth(1);
+      healthRef.current = 1;
+      setGameOutcome('win');
+      gameOutcomeRef.current = 'win';
+      failTriggeredRef.current = false;
       setIsPaused(false);
       setAppState('loading');
 
@@ -288,6 +379,11 @@ export function App() {
       setScore({ ...INITIAL_SCORE });
       setProgress(0);
       setLastJudgment(null);
+      setHealth(1);
+      healthRef.current = 1;
+      setGameOutcome('win');
+      gameOutcomeRef.current = 'win';
+      failTriggeredRef.current = false;
 
       // Start playback
       await audioEngine.play();
@@ -345,6 +441,11 @@ export function App() {
       setLastJudgment(null);
       setCurrentSongName(current.songName);
       currentSongMetaRef.current = { songId: current.songId, songName: current.songName };
+      setHealth(1);
+      healthRef.current = 1;
+      setGameOutcome('win');
+      gameOutcomeRef.current = 'win';
+      failTriggeredRef.current = false;
       setIsPaused(false);
 
       // Start
@@ -371,6 +472,11 @@ export function App() {
     currentSongRef.current = null;
     currentSongMetaRef.current = null;
     setIsPaused(false);
+    setHealth(1);
+    healthRef.current = 1;
+    setGameOutcome('win');
+    gameOutcomeRef.current = 'win';
+    failTriggeredRef.current = false;
     setAppState('menu');
   }, [stopUIUpdates]);
 
@@ -433,6 +539,7 @@ export function App() {
           <GameUI
             score={score}
             progress={progress}
+            health={health}
             lastJudgment={lastJudgment}
             judgmentKey={judgmentKey}
             lastPoints={lastPoints}
@@ -453,7 +560,7 @@ export function App() {
           </div>
         )}
         {appState === 'game-over' && (
-          <GameOver score={score} onRestart={handleRestart} onMainMenu={handleMainMenu} />
+          <GameOver score={score} outcome={gameOutcome} onRestart={handleRestart} onMainMenu={handleMainMenu} />
         )}
       </div>
 

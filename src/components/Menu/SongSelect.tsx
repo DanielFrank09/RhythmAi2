@@ -132,13 +132,48 @@ const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
 interface SongSelectProps {
   onStartGame: (file: File, difficulty: Difficulty, songId: string, songName: string) => void;
   isLoading: boolean;
-  bestRecords: Record<string, { bestScore: number; bestAccuracy: number }>;
+  bestRecords: Record<string, {
+    songId: string;
+    songName: string;
+    byDifficulty: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number }>>;
+  }>;
   onOpenSettings?: () => void;
 }
 
 function fileNameToTitle(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
 }
+
+const DIFFICULTY_RANK: Record<Difficulty, number> = {
+  easy: 1,
+  medium: 2,
+  hard: 3,
+  extreme: 4,
+  deadly: 5,
+};
+
+function getHardestClearedDifficulty(
+  byDifficulty?: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number }>>
+): Difficulty | null {
+  if (!byDifficulty) return null;
+
+  let hardest: Difficulty | null = null;
+  for (const difficulty of Object.keys(byDifficulty) as Difficulty[]) {
+    if (!hardest || DIFFICULTY_RANK[difficulty] > DIFFICULTY_RANK[hardest]) {
+      hardest = difficulty;
+    }
+  }
+
+  return hardest;
+}
+
+const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
+  easy: 'bg-green-500 text-white',
+  medium: 'bg-orange-500 text-white',
+  hard: 'bg-red-500 text-white',
+  extreme: 'bg-purple-500 text-white',
+  deadly: 'bg-red-900 text-white',
+};
 
 /* ── Component ────────────────────────────────────────────────────────── */
 export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestRecords, onOpenSettings }) => {
@@ -171,6 +206,10 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
   }, [activeTab, personalSongs]);
 
   const selectedSong = useMemo(() => songs.find((s) => s.id === selectedSongId) ?? null, [songs, selectedSongId]);
+  const selectedSongRecord = useMemo(
+    () => (selectedSongId ? bestRecords[selectedSongId] : undefined),
+    [bestRecords, selectedSongId]
+  );
   const canStart = Boolean(selectedSong && selectedDifficulty && (selectedSong.file || selectedSong.path));
 
   /* Handlers */
@@ -245,6 +284,34 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
       }
     }
   }, [onStartGame, selectedDifficulty, selectedSong]);
+
+  const handleRenamePersonalSong = useCallback((songId: string) => {
+    setPersonalSongs((prev) => {
+      const target = prev.find((song) => song.id === songId);
+      if (!target) return prev;
+
+      const nextName = window.prompt('Rename song', target.name);
+      if (!nextName) return prev;
+
+      const trimmed = nextName.trim();
+      if (!trimmed || trimmed === target.name) return prev;
+
+      return prev.map((song) => (song.id === songId ? { ...song, name: trimmed } : song));
+    });
+  }, []);
+
+  const handleRemovePersonalSong = useCallback((songId: string) => {
+    setPersonalSongs((prev) => {
+      const exists = prev.some((song) => song.id === songId);
+      if (!exists) return prev;
+      return prev.filter((song) => song.id !== songId);
+    });
+
+    if (selectedSongId === songId) {
+      setSelectedSongId(null);
+      setSelectedDifficulty(null);
+    }
+  }, [selectedSongId]);
 
   /* ── Render ────────────────────────────────────────────────────────── */
   return (
@@ -343,34 +410,66 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
               {songs.map((song) => {
                 const isSelected = song.id === selectedSongId;
                 const record = bestRecords[song.id];
+                const hardestCleared = getHardestClearedDifficulty(record?.byDifficulty);
+                const isPersonal = song.source === 'personal';
 
                 return (
-                  <button
-                    key={song.id}
-                    onClick={() => setSelectedSongId(song.id)}
-                    className={`
-                      song-card ${isSelected ? 'song-card--selected' : ''}
-                      group relative rounded-xl border-2 bg-white px-5 py-5
-                      text-left text-black shadow-sm
-                      max-w-[320px] w-full
-                      hover:shadow-lg hover:z-10
-                      focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-game-bg
-                      ${isSelected
-                        ? 'border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
-                        : 'border-black/80 hover:border-black'}
-                    `}
-                    style={{
-                      minHeight: '80px'
-                    }}
-                    aria-pressed={isSelected}
-                  >
-                    <span className="block text-base font-black leading-tight" style={{ fontFamily: 'Comic Sans MS, Chalkboard SE, Comic Neue, cursive' }}>{song.name}</span>
-                    {record && (
-                      <span className="mt-2 block text-xs text-gray-500 font-medium">
-                        Best: {record.bestScore.toLocaleString()} · {record.bestAccuracy.toFixed(2)}%
-                      </span>
+                  <div key={song.id} className="relative max-w-[320px] w-full">
+                    <button
+                      onClick={() => setSelectedSongId(song.id)}
+                      className={`
+                        song-card ${isSelected ? 'song-card--selected' : ''}
+                        group relative rounded-xl border-2 bg-white px-5 py-5
+                        text-left text-black shadow-sm
+                        w-full
+                        hover:shadow-lg hover:z-10
+                        focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-game-bg
+                        ${isSelected
+                          ? 'border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                          : 'border-black/80 hover:border-black'}
+                      `}
+                      style={{
+                        minHeight: '80px'
+                      }}
+                      aria-pressed={isSelected}
+                    >
+                      <span className="block text-base font-black leading-tight pr-20" style={{ fontFamily: 'Comic Sans MS, Chalkboard SE, Comic Neue, cursive' }}>{song.name}</span>
+                      {hardestCleared && (
+                        <span
+                          className={`mt-2 inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${HARDEST_DIFFICULTY_STYLES[hardestCleared]}`}
+                        >
+                          Hardest: {hardestCleared}
+                        </span>
+                      )}
+                    </button>
+
+                    {isPersonal && (
+                      <div className="absolute right-2 top-2 z-20 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleRenamePersonalSong(song.id);
+                          }}
+                          className="rounded-md border border-gray-500 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-white transition hover:border-white"
+                          aria-label={`Rename ${song.name}`}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleRemovePersonalSong(song.id);
+                          }}
+                          className="rounded-md border border-red-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-red-300 transition hover:border-red-400 hover:text-red-200"
+                          aria-label={`Remove ${song.name}`}
+                        >
+                          Remove
+                        </button>
+                      </div>
                     )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -385,22 +484,29 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
             <div className="flex flex-col gap-3">
               {DIFFICULTIES.map((d) => {
                 const isActive = d.value === selectedDifficulty;
+                const difficultyRecord = selectedSongRecord?.byDifficulty?.[d.value];
                 return (
-                  <button
-                    key={d.value}
-                    onClick={() => setSelectedDifficulty(d.value)}
-                    className={`
-                      rounded-xl border-2 px-5 py-4 text-left text-base font-bold uppercase tracking-wider text-white
-                      transition-all duration-200 ease-out
-                      hover:-translate-y-0.5 hover:shadow-md
-                      ${isActive
-                        ? `${d.color} border-white shadow-[0_0_12px_rgba(255,255,255,0.4)]`
-                        : 'border-gray-600 bg-game-panel hover:border-white'}
-                    `}
-                    aria-pressed={isActive}
-                  >
-                    {d.label}
-                  </button>
+                  <div key={d.value}>
+                    <button
+                      onClick={() => setSelectedDifficulty(d.value)}
+                      className={`
+                        w-full rounded-xl border-2 px-5 py-4 text-left text-base font-bold uppercase tracking-wider text-white
+                        transition-all duration-200 ease-out
+                        hover:-translate-y-0.5 hover:shadow-md
+                        ${isActive
+                          ? `${d.color} border-white shadow-[0_0_12px_rgba(255,255,255,0.4)]`
+                          : 'border-gray-600 bg-game-panel hover:border-white'}
+                      `}
+                      aria-pressed={isActive}
+                    >
+                      {d.label}
+                    </button>
+                    {difficultyRecord && (
+                      <span className="mt-1 block px-1 text-xs text-gray-300 font-medium">
+                        Best: {difficultyRecord.bestScore.toLocaleString()} · {difficultyRecord.bestAccuracy.toFixed(2)}%
+                      </span>
+                    )}
+                  </div>
                 );
               })}
             </div>
