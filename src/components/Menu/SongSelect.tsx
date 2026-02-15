@@ -320,45 +320,61 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
         <section className="flex-1" style={{ overflow: 'visible' }}>
           <h2 className="mb-5 text-lg font-semibold text-white">Songs</h2>
 
-          <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-8" style={{ maxHeight: '70vh' }}>
-            {songs.length === 0 && (
-              <p className="text-sm text-gray-500">No songs in this tab yet.</p>
-            )}
+          {activeTab === 'youtube' ? (
+            <div className="flex items-center justify-center h-full min-h-[400px]">
+              <p className="text-xl text-yellow-400 font-bold">Under Construction ⚠️</p>
+            </div>
+          ) : activeTab === 'yt-mp3' ? (
+            <div className="flex flex-col items-center justify-center h-full min-h-[400px] text-center">
+              <p className="text-lg text-white mb-6 font-semibold">How to download a YouTube video:</p>
+              <ol className="text-sm text-gray-300 list-decimal list-inside space-y-3 max-w-md">
+                <li>Copy YouTube link</li>
+                <li>Open <a href="https://cnvmp3.com/v51" target="_blank" rel="noopener noreferrer" className="text-blue-400 underline hover:text-blue-300">https://cnvmp3.com/v51</a></li>
+                <li>Paste YouTube link</li>
+                <li>Select MP3 and 320kbps</li>
+              </ol>
+            </div>
+          ) : (
+            <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-8" style={{ maxHeight: '70vh' }}>
+              {songs.length === 0 && (
+                <p className="text-sm text-gray-500">No songs in this tab yet.</p>
+              )}
 
-            {songs.map((song) => {
-              const isSelected = song.id === selectedSongId;
-              const record = bestRecords[song.id];
+              {songs.map((song) => {
+                const isSelected = song.id === selectedSongId;
+                const record = bestRecords[song.id];
 
-              return (
-                <button
-                  key={song.id}
-                  onClick={() => setSelectedSongId(song.id)}
-                  className={`
-                    song-card ${isSelected ? 'song-card--selected' : ''}
-                    group relative rounded-xl border-2 bg-white px-5 py-5
-                    text-left text-black shadow-sm
-                    max-w-[320px] w-full
-                    hover:shadow-lg hover:z-10
-                    focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-game-bg
-                    ${isSelected
-                      ? 'border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
-                      : 'border-black/80 hover:border-black'}
-                  `}
-                  style={{
-                    minHeight: '80px'
-                  }}
-                  aria-pressed={isSelected}
-                >
-                  <span className="block text-base font-black leading-tight" style={{ fontFamily: 'Comic Sans MS, Chalkboard SE, Comic Neue, cursive' }}>{song.name}</span>
-                  {record && (
-                    <span className="mt-2 block text-xs text-gray-500 font-medium">
-                      Best: {record.bestScore.toLocaleString()} · {record.bestAccuracy.toFixed(2)}%
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                return (
+                  <button
+                    key={song.id}
+                    onClick={() => setSelectedSongId(song.id)}
+                    className={`
+                      song-card ${isSelected ? 'song-card--selected' : ''}
+                      group relative rounded-xl border-2 bg-white px-5 py-5
+                      text-left text-black shadow-sm
+                      max-w-[320px] w-full
+                      hover:shadow-lg hover:z-10
+                      focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-game-bg
+                      ${isSelected
+                        ? 'border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                        : 'border-black/80 hover:border-black'}
+                    `}
+                    style={{
+                      minHeight: '80px'
+                    }}
+                    aria-pressed={isSelected}
+                  >
+                    <span className="block text-base font-black leading-tight" style={{ fontFamily: 'Comic Sans MS, Chalkboard SE, Comic Neue, cursive' }}>{song.name}</span>
+                    {record && (
+                      <span className="mt-2 block text-xs text-gray-500 font-medium">
+                        Best: {record.bestScore.toLocaleString()} · {record.bestAccuracy.toFixed(2)}%
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* ── RIGHT: Difficulty + Start (only show when song selected) ── */}
