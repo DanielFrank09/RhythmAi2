@@ -2344,3 +2344,476 @@
   color: #000 !important;
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   Map Builder
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── Overlay / upload panel ── */
+
+.builder-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(8px);
+}
+
+.builder-upload-panel {
+  position: relative;
+  width: 90%;
+  max-width: 460px;
+  background: #1e1e2e;
+  border: 1px solid #334155;
+  border-radius: 16px;
+  padding: 40px 36px;
+  text-align: center;
+}
+
+.builder-close-btn {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-size: 20px;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.builder-close-btn:hover {
+  color: #fff;
+}
+
+.builder-title {
+  font-size: 26px;
+  font-weight: 800;
+  color: #fff;
+  margin: 0 0 6px;
+}
+
+.builder-subtitle {
+  color: #94a3b8;
+  font-size: 14px;
+  margin: 0 0 28px;
+}
+
+.builder-upload-area {
+  margin: 0 0 24px;
+}
+
+.builder-upload-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 20px;
+  border: 2px dashed #475569;
+  border-radius: 12px;
+  cursor: pointer;
+  color: #cbd5e1;
+  transition: border-color 0.2s, background 0.2s;
+  font-size: 15px;
+  font-weight: 600;
+}
+.builder-upload-label:hover {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.06);
+  color: #fff;
+}
+
+.builder-upload-icon {
+  font-size: 36px;
+}
+
+.builder-divider {
+  height: 1px;
+  background: #334155;
+  margin: 0 0 20px;
+}
+
+.builder-drafts-btn {
+  display: inline-block;
+  padding: 10px 24px;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.2s, color 0.2s;
+}
+.builder-drafts-btn:hover {
+  border-color: #fff;
+  color: #fff;
+}
+
+/* ── Drafts list ── */
+
+.builder-drafts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.builder-draft-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 10px;
+}
+
+.builder-draft-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+
+.builder-draft-name {
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.builder-draft-meta {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.builder-draft-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.builder-btn-sm {
+  padding: 4px 12px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.builder-btn-primary {
+  background: #3b82f6;
+  color: #fff;
+  border-color: #3b82f6;
+}
+.builder-btn-primary:hover {
+  background: #2563eb;
+}
+
+.builder-btn-danger {
+  background: #ef4444;
+  color: #fff;
+  border-color: #ef4444;
+}
+.builder-btn-danger:hover {
+  background: #dc2626;
+}
+
+/* ── Editor layout ── */
+
+.builder-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  background: #0b0e17;
+  color: #e2e8f0;
+  overflow: hidden;
+}
+
+/* ── Toolbar ── */
+
+.builder-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #1e1e2e;
+  border-bottom: 1px solid #334155;
+  flex-wrap: wrap;
+  min-height: 48px;
+}
+
+.builder-toolbar-btn {
+  padding: 6px 14px;
+  background: #334155;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+  white-space: nowrap;
+}
+.builder-toolbar-btn:hover {
+  background: #475569;
+  border-color: #94a3b8;
+}
+.builder-toolbar-btn--active {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: #fff;
+}
+
+.builder-btn-save {
+  background: #0d9488;
+  border-color: #0d9488;
+}
+.builder-btn-save:hover {
+  background: #0f766e;
+}
+
+.builder-btn-finish {
+  background: #22c55e;
+  border-color: #22c55e;
+  color: #000;
+  font-weight: 800;
+}
+.builder-btn-finish:hover {
+  background: #16a34a;
+}
+
+.builder-song-name-input {
+  padding: 5px 10px;
+  background: #0f172a;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  width: 200px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+.builder-song-name-input:focus {
+  border-color: #38bdf8;
+}
+
+.builder-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.builder-toolbar-right {
+  margin-left: auto;
+}
+
+.builder-toolbar-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.builder-toolbar-input {
+  width: 56px;
+  padding: 3px 6px;
+  background: #0f172a;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 12px;
+  text-align: center;
+  outline: none;
+}
+.builder-toolbar-input:focus {
+  border-color: #38bdf8;
+}
+
+.builder-toolbar-select {
+  padding: 3px 6px;
+  background: #0f172a;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 12px;
+  outline: none;
+}
+
+.builder-toolbar-range {
+  width: 80px;
+  accent-color: #38bdf8;
+}
+
+.builder-time-display {
+  font-family: monospace;
+  font-size: 13px;
+  color: #94a3b8;
+  min-width: 90px;
+}
+
+/* ── Waveform ── */
+
+.builder-waveform-container {
+  position: relative;
+  height: 80px;
+  background: #1e293b;
+  border-bottom: 1px solid #334155;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.builder-waveform-canvas {
+  display: block;
+  width: 100%;
+  height: 80px;
+}
+
+.builder-playhead {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 100%;
+  background: #f43f5e;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ── Lane editor ── */
+
+.builder-lanes-wrapper {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+.builder-lane-labels {
+  display: flex;
+  flex-direction: column;
+  width: 36px;
+  flex-shrink: 0;
+  background: #1e1e2e;
+  border-right: 1px solid #334155;
+}
+
+.builder-lane-label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 14px;
+  color: #e2e8f0;
+  border-left: 3px solid;
+}
+
+.builder-timeline {
+  flex: 1;
+  position: relative;
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 240px;
+  cursor: crosshair;
+}
+
+.builder-timeline-inner {
+  position: relative;
+  height: 240px;
+}
+
+.builder-lane-bg {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+.builder-grid-line {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 100%;
+  pointer-events: none;
+}
+
+.builder-grid-label {
+  position: absolute;
+  top: 2px;
+  font-size: 9px;
+  color: #64748b;
+  pointer-events: none;
+  font-family: monospace;
+}
+
+.builder-note {
+  position: absolute;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: box-shadow 0.1s;
+  z-index: 5;
+  box-shadow: 0 0 4px rgba(0,0,0,0.5);
+}
+.builder-note:hover {
+  box-shadow: 0 0 10px rgba(255,255,255,0.4);
+}
+.builder-note--selected {
+  box-shadow: 0 0 0 2px #fff, 0 0 12px rgba(56, 189, 248, 0.7);
+}
+
+.builder-note-hold {
+  position: absolute;
+  border-radius: 3px;
+  border: 1px solid;
+  z-index: 4;
+}
+
+.builder-timeline-playhead {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 100%;
+  background: #f43f5e;
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* ── Bottom info bar ── */
+
+.builder-info-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  background: #1e1e2e;
+  border-top: 1px solid #334155;
+  font-size: 12px;
+  color: #64748b;
+  flex-wrap: wrap;
+}
+
+/* ── Built badge (for song cards in Personal) ── */
+
+.built-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #fff;
+  background: #3b82f6;
+  border-radius: 6px;
+  line-height: 1.4;
+}
+

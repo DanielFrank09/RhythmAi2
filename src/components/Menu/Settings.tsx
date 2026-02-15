@@ -10,6 +10,17 @@ const PERFECT_HIT_SOUND_OPTIONS: Array<{ value: PerfectHitSound; label: string }
   { value: 'piano', label: 'Piano Key' },
 ];
 
+const HEALTH_BAR_COLOR_OPTIONS: Array<{
+  value: 'green' | 'red' | 'blue' | 'yellow' | 'white';
+  label: string;
+}> = [
+  { value: 'green', label: 'Green' },
+  { value: 'red', label: 'Red' },
+  { value: 'blue', label: 'Blue' },
+  { value: 'yellow', label: 'Yellow' },
+  { value: 'white', label: 'White' },
+];
+
 interface SettingsProps {
   currentFPS: TargetFPS;
   onFPSChange: (fps: TargetFPS) => void;
@@ -25,6 +36,8 @@ interface SettingsProps {
   onMissDipEnabledChange: (enabled: boolean) => void;
   ghostKeyEnabled: boolean;
   onGhostKeyEnabledChange: (enabled: boolean) => void;
+  healthBarColor: 'green' | 'red' | 'blue' | 'yellow' | 'white';
+  onHealthBarColorChange: (color: 'green' | 'red' | 'blue' | 'yellow' | 'white') => void;
   onClose: () => void;
 }
 
@@ -36,7 +49,7 @@ interface SettingsProps {
  * - 100 FPS: Balanced performance and precision (recommended)
  * - 144 FPS: Maximum precision for high-refresh displays
  */
-export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, perfectHitSound, onPerfectHitSoundChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, onClose }) => {
+export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, perfectHitSound, onPerfectHitSoundChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, healthBarColor, onHealthBarColorChange, onClose }) => {
   const [editingLane, setEditingLane] = useState<number | null>(null);
   
   const fpsOptions = [
@@ -199,6 +212,24 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
                 <span>{ghostKeyEnabled ? 'Enabled' : 'Disabled'}</span>
               </label>
               <div className="settings__audio-value">{ghostKeyEnabled ? 'On' : 'Off'}</div>
+            </div>
+
+            <div className="settings__audio-row">
+              <div className="settings__audio-label">Health Bar Color</div>
+              <select
+                className="settings__audio-select"
+                value={healthBarColor}
+                onChange={(e) =>
+                  onHealthBarColorChange(
+                    e.target.value as 'green' | 'red' | 'blue' | 'yellow' | 'white'
+                  )
+                }
+              >
+                {HEALTH_BAR_COLOR_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+              <div className="settings__audio-value">{healthBarColor}</div>
             </div>
           </div>
         </div>

@@ -25,6 +25,7 @@ interface GameUIProps {
   lastPoints: number;
   lastMultiplier: number;
   songName: string;
+  healthBarColor: 'green' | 'red' | 'blue' | 'yellow' | 'white';
   musicVolume: number;
   sfxVolume: number;
   perfectHitSound: PerfectHitSound;
@@ -39,15 +40,39 @@ interface GameUIProps {
   onPerfectHitSoundChange: (sound: PerfectHitSound) => void;
 }
 
-export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, musicVolume, sfxVolume, perfectHitSound, leaderboardRuns, onMusicVolumeChange, onSfxVolumeChange, onPerfectHitSoundChange }) => {
+const HEALTH_BAR_STYLES: Record<GameUIProps['healthBarColor'], { color: string; shadow: string }> = {
+  green: {
+    color: '#22c55e',
+    shadow: '0 0 18px rgba(34, 197, 94, 0.95), 0 0 30px rgba(34, 197, 94, 0.75)',
+  },
+  red: {
+    color: '#ff003c',
+    shadow: '0 0 18px rgba(255, 0, 60, 0.95), 0 0 30px rgba(255, 0, 60, 0.75)',
+  },
+  blue: {
+    color: '#3b82f6',
+    shadow: '0 0 18px rgba(59, 130, 246, 0.95), 0 0 30px rgba(59, 130, 246, 0.75)',
+  },
+  yellow: {
+    color: '#facc15',
+    shadow: '0 0 18px rgba(250, 204, 21, 0.95), 0 0 30px rgba(250, 204, 21, 0.75)',
+  },
+  white: {
+    color: '#ffffff',
+    shadow: '0 0 18px rgba(255, 255, 255, 0.95), 0 0 30px rgba(255, 255, 255, 0.75)',
+  },
+};
+
+export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, healthBarColor, musicVolume, sfxVolume, perfectHitSound, leaderboardRuns, onMusicVolumeChange, onSfxVolumeChange, onPerfectHitSoundChange }) => {
   const isSlava = songName.toLowerCase().includes('tel_aviv') || songName.toLowerCase().includes('slava');
   const clampedHealth = Math.max(0, Math.min(1, health));
+  const barStyle = HEALTH_BAR_STYLES[healthBarColor];
   return (
     <div className="game__ui">
       <div className="health-bar" aria-label="Health bar">
         <div
           className="health-bar__fill"
-          style={{ width: `${clampedHealth * 100}%` }}
+          style={{ width: `${clampedHealth * 100}%`, background: barStyle.color, boxShadow: barStyle.shadow }}
         />
       </div>
       <Scoreboard score={score} />

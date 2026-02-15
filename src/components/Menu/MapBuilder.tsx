@@ -1,0 +1,920 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import type { BeatmapNote } from '../../beatmap/BeatmapGenerator';
+
+/* ── Types ────────────────────────────────────────────────────────────── */
+
+export interface BuiltMapData {
+  id: string;
+  songName: string;
+  notes: BeatmapNote[];
+  audioFile: File;
+  duration: number;
+  createdAt: number;
+  updatedAt: number;
+  isFinished: boolean;
+}
+
+/* ── IndexedDB helpers for builder drafts ─────────────────────────────── */
+
+const BUILDER_DB_NAME = 'rhythm-game-builder';
+const BUILDER_DB_VERSION = 1;
+const BUILDER_STORE_NAME = 'maps';
+
+function openBuilderDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(BUILDER_DB_NAME, BUILDER_DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(BUILDER_STORE_NAME)) {
+        db.createObjectStore(BUILDER_STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export async function loadBuilderMaps(): Promise<BuiltMapData[]> {
+  const db = await openBuilderDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(BUILDER_STORE_NAME, 'readonly');
+    const store = tx.objectStore(BUILDER_STORE_NAME);
+    const req = store.getAll();
+    req.onsuccess = () => resolve((req.result as BuiltMapData[]) ?? []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveBuilderMap(map: BuiltMapData): Promise<void> {
+  const db = await openBuilderDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(BUILDER_STORE_NAME, 'readwrite');
+    const store = tx.objectStore(BUILDER_STORE_NAME);
+    store.put(map);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function deleteBuilderMap(id: string): Promise<void> {
+  const db = await openBuilderDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(BUILDER_STORE_NAME, 'readwrite');
+    const store = tx.objectStore(BUILDER_STORE_NAME);
+    store.delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+/* ── Constants ────────────────────────────────────────────────────────── */
+
+const LANE_COUNT = 4;
+const LANE_LABELS = ['D', 'F', 'J', 'K'];
+const LANE_COLORS = ['#ef4444', '#22c55e', '#3b82f6', '#eab308'];
+const PIXELS_PER_SECOND = 120;
+const SNAP_DIVISIONS = [1, 2, 4, 8, 16]; // beat divisions
+const MIN_ZOOM = 40;
+const MAX_ZOOM = 400;
+
+/* ── Props ────────────────────────────────────────────────────────────── */
+
+interface MapBuilderProps {
+  /** Called when the user finishes or saves and wants to close the builder. */
+  onClose: () => void;
+  /** Called when a finished map should be added to personal songs. */
+  onFinish: (data: BuiltMapData) => void;
+  /** Pre-load an existing draft for editing. */
+  editingMap?: BuiltMapData | null;
+}
+
+/* ── Sub-component: Waveform ──────────────────────────────────────────── */
+
+function drawWaveform(
+  canvas: HTMLCanvasElement,
+  audioBuffer: AudioBuffer,
+  scrollLeft: number,
+  pxPerSec: number,
+  height: number,
+) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  canvas.width = w * dpr;
+  canvas.height = height * dpr;
+  ctx.scale(dpr, dpr);
+
+  ctx.clearRect(0, 0, w, height);
+
+  const data = audioBuffer.getChannelData(0);
+  const sampleRate = audioBuffer.sampleRate;
+
+  // How many seconds are visible
+  const visibleSeconds = w / pxPerSec;
+  const startSec = scrollLeft / pxPerSec;
+  const endSec = startSec + visibleSeconds;
+
+  const startSample = Math.max(0, Math.floor(startSec * sampleRate));
+  const endSample = Math.min(data.length, Math.ceil(endSec * sampleRate));
+  const totalVisibleSamples = endSample - startSample;
+
+  if (totalVisibleSamples <= 0) return;
+
+  const samplesPerPixel = Math.max(1, Math.floor(totalVisibleSamples / w));
+
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 0, w, height);
+
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+
+  const mid = height / 2;
+
+  for (let px = 0; px < w; px++) {
+    const sampleIdx = startSample + px * samplesPerPixel;
+    let min = 0;
+    let max = 0;
+    for (let s = 0; s < samplesPerPixel && sampleIdx + s < data.length; s++) {
+      const v = data[sampleIdx + s];
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    ctx.moveTo(px, mid + min * mid);
+    ctx.lineTo(px, mid + max * mid);
+  }
+
+  ctx.stroke();
+}
+
+/* ── Component ────────────────────────────────────────────────────────── */
+
+type BuilderPhase = 'upload' | 'drafts' | 'editor';
+
+export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap }) => {
+  /* ── Phase / state ── */
+  const [phase, setPhase] = useState<BuilderPhase>(editingMap ? 'editor' : 'upload');
+  const [drafts, setDrafts] = useState<BuiltMapData[]>([]);
+
+  /* ── Audio ── */
+  const [audioFile, setAudioFile] = useState<File | null>(editingMap?.audioFile ?? null);
+  const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
+  const [duration, setDuration] = useState(editingMap?.duration ?? 0);
+  const [songName, setSongName] = useState(editingMap?.songName ?? '');
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
+
+  /* ── Playback ── */
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackTime, setPlaybackTime] = useState(0);
+  const playStartCtxTimeRef = useRef(0);
+  const playStartOffsetRef = useRef(0);
+  const rafIdRef = useRef<number | null>(null);
+
+  /* ── Notes ── */
+  const [notes, setNotes] = useState<BeatmapNote[]>(editingMap?.notes ?? []);
+  const [selectedNoteIdx, setSelectedNoteIdx] = useState<number | null>(null);
+
+  /* ── Map id ── */
+  const mapIdRef = useRef(
+    editingMap?.id ?? `built-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+  );
+
+  /* ── Editor viewport ── */
+  const [scrollLeft, setScrollLeft] = useState(0);
+  const [pxPerSec, setPxPerSec] = useState(PIXELS_PER_SECOND);
+  const [snapDivIdx, setSnapDivIdx] = useState(2); // default 1/4 beat
+  const [bpm, setBpm] = useState(120);
+  const [holdMode, setHoldMode] = useState(false);
+  const [holdDuration, setHoldDuration] = useState(0.5);
+
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  /* ── Derived ── */
+  const totalWidth = useMemo(() => duration * pxPerSec, [duration, pxPerSec]);
+  const snapInterval = useMemo(() => 60 / bpm / SNAP_DIVISIONS[snapDivIdx], [bpm, snapDivIdx]);
+
+  const snapTime = useCallback(
+    (t: number) => Math.round(t / snapInterval) * snapInterval,
+    [snapInterval]
+  );
+
+  /* ── Load drafts ── */
+  useEffect(() => {
+    loadBuilderMaps().then(setDrafts).catch(console.error);
+  }, []);
+
+  /* ── Decode uploaded audio ── */
+  useEffect(() => {
+    if (!audioFile) return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const ctx = new AudioContext();
+        audioCtxRef.current = ctx;
+
+        const arrayBuf = await audioFile.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(arrayBuf);
+
+        if (cancelled) {
+          ctx.close();
+          return;
+        }
+
+        setAudioBuffer(decoded);
+        setDuration(decoded.duration);
+        if (!songName) {
+          setSongName(audioFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim());
+        }
+        setPhase('editor');
+      } catch (err) {
+        console.error('Failed to decode audio:', err);
+        alert('Could not decode audio file. Please use a standard MP3.');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioFile]);
+
+  /* ── Draw waveform on scroll/zoom/buffer change ── */
+  useEffect(() => {
+    if (!waveformCanvasRef.current || !audioBuffer) return;
+    drawWaveform(waveformCanvasRef.current, audioBuffer, scrollLeft, pxPerSec, 80);
+  }, [audioBuffer, scrollLeft, pxPerSec]);
+
+  /* ── Playback loop ── */
+  const tickPlayback = useCallback(() => {
+    if (!audioCtxRef.current) return;
+    const elapsed = audioCtxRef.current.currentTime - playStartCtxTimeRef.current;
+    const t = playStartOffsetRef.current + elapsed;
+    if (t >= duration) {
+      stopPlayback();
+      return;
+    }
+    setPlaybackTime(t);
+    rafIdRef.current = requestAnimationFrame(tickPlayback);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [duration]);
+
+  const startPlayback = useCallback(
+    (fromTime?: number) => {
+      if (!audioBuffer || !audioCtxRef.current) return;
+      stopPlayback();
+
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') ctx.resume();
+
+      const gain = ctx.createGain();
+      gain.gain.value = 0.8;
+      gain.connect(ctx.destination);
+      gainNodeRef.current = gain;
+
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuffer;
+      src.connect(gain);
+      sourceNodeRef.current = src;
+
+      const offset = fromTime ?? playbackTime;
+      playStartOffsetRef.current = offset;
+      playStartCtxTimeRef.current = ctx.currentTime;
+      src.start(0, offset);
+
+      setIsPlaying(true);
+      rafIdRef.current = requestAnimationFrame(tickPlayback);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [audioBuffer, playbackTime, tickPlayback]
+  );
+
+  const stopPlayback = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    try {
+      sourceNodeRef.current?.stop();
+    } catch {
+      /* already stopped */
+    }
+    try {
+      sourceNodeRef.current?.disconnect();
+    } catch {
+      /* */
+    }
+    try {
+      gainNodeRef.current?.disconnect();
+    } catch {
+      /* */
+    }
+    sourceNodeRef.current = null;
+    gainNodeRef.current = null;
+    setIsPlaying(false);
+  }, []);
+
+  /* ── Cleanup ── */
+  useEffect(
+    () => () => {
+      stopPlayback();
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        audioCtxRef.current.close().catch(() => {});
+      }
+    },
+    [stopPlayback]
+  );
+
+  /* ── Keyboard shortcuts (Space = play/pause, Delete = remove note) ── */
+  useEffect(() => {
+    if (phase !== 'editor') return;
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (isPlaying) stopPlayback();
+        else startPlayback();
+      }
+      if (e.code === 'Delete' || e.code === 'Backspace') {
+        if (selectedNoteIdx !== null) {
+          setNotes((prev) => prev.filter((_, i) => i !== selectedNoteIdx));
+          setSelectedNoteIdx(null);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [phase, isPlaying, startPlayback, stopPlayback, selectedNoteIdx]);
+
+  /* ── Auto-scroll during playback ── */
+  useEffect(() => {
+    if (!isPlaying || !timelineRef.current) return;
+    const px = playbackTime * pxPerSec;
+    const container = timelineRef.current;
+    const viewWidth = container.clientWidth;
+    if (px < scrollLeft || px > scrollLeft + viewWidth - 60) {
+      setScrollLeft(Math.max(0, px - 100));
+    }
+  }, [playbackTime, pxPerSec, isPlaying, scrollLeft]);
+
+  /* ── Click on timeline to place note ── */
+  const handleTimelineClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = e.clientX - rect.left + scrollLeft;
+      const y = e.clientY - rect.top;
+
+      const laneHeight = 240 / LANE_COUNT;
+      const lane = Math.min(LANE_COUNT - 1, Math.max(0, Math.floor(y / laneHeight)));
+      const rawTime = x / pxPerSec;
+      const time = snapTime(rawTime);
+
+      if (time < 0 || time > duration) return;
+
+      // Check if there's an existing note near this position (select it instead)
+      const clickRadius = 8 / pxPerSec; // px tolerance in time
+      const existingIdx = notes.findIndex(
+        (n) => n.lane === lane && Math.abs(n.time - time) < clickRadius
+      );
+
+      if (existingIdx >= 0) {
+        setSelectedNoteIdx(existingIdx);
+        return;
+      }
+
+      const newNote: BeatmapNote = { time, lane };
+      if (holdMode) {
+        newNote.holdDuration = holdDuration;
+        newNote.holdType = holdDuration <= 0.3 ? 'short' : holdDuration <= 0.8 ? 'medium' : 'long';
+      }
+
+      setNotes((prev) => [...prev, newNote].sort((a, b) => a.time - b.time));
+      setSelectedNoteIdx(null);
+    },
+    [scrollLeft, pxPerSec, snapTime, duration, notes, holdMode, holdDuration]
+  );
+
+  /* ── Right-click to delete note ── */
+  const handleTimelineContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = e.clientX - rect.left + scrollLeft;
+      const y = e.clientY - rect.top;
+
+      const laneHeight = 240 / LANE_COUNT;
+      const lane = Math.min(LANE_COUNT - 1, Math.max(0, Math.floor(y / laneHeight)));
+      const rawTime = x / pxPerSec;
+
+      const clickRadius = 12 / pxPerSec;
+      const idx = notes.findIndex(
+        (n) => n.lane === lane && Math.abs(n.time - rawTime) < clickRadius
+      );
+
+      if (idx >= 0) {
+        setNotes((prev) => prev.filter((_, i) => i !== idx));
+        if (selectedNoteIdx === idx) setSelectedNoteIdx(null);
+      }
+    },
+    [scrollLeft, pxPerSec, notes, selectedNoteIdx]
+  );
+
+  /* ── Click on timeline to seek ── */
+  const handleWaveformClick = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = e.clientX - rect.left + scrollLeft;
+      const t = Math.max(0, Math.min(duration, x / pxPerSec));
+      setPlaybackTime(t);
+      if (isPlaying) {
+        startPlayback(t);
+      }
+    },
+    [scrollLeft, pxPerSec, duration, isPlaying, startPlayback]
+  );
+
+  /* ── Scroll handler ── */
+  const handleScroll = useCallback(
+    (e: React.WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        // Zoom
+        e.preventDefault();
+        setPxPerSec((p) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, p - e.deltaY * 0.5)));
+      } else {
+        // Horizontal scroll
+        setScrollLeft((s) => Math.max(0, Math.min(totalWidth - 200, s + e.deltaY + e.deltaX)));
+      }
+    },
+    [totalWidth]
+  );
+
+  /* ── Save draft ── */
+  const handleSave = useCallback(async () => {
+    if (!audioFile) return;
+    const mapData: BuiltMapData = {
+      id: mapIdRef.current,
+      songName,
+      notes,
+      audioFile,
+      duration,
+      createdAt: editingMap?.createdAt ?? Date.now(),
+      updatedAt: Date.now(),
+      isFinished: false,
+    };
+    await saveBuilderMap(mapData);
+    alert('Draft saved!');
+  }, [audioFile, songName, notes, duration, editingMap]);
+
+  /* ── Finish map ── */
+  const handleFinish = useCallback(async () => {
+    if (!audioFile) return;
+    if (notes.length < 5) {
+      alert('Place at least 5 notes before finishing.');
+      return;
+    }
+    const mapData: BuiltMapData = {
+      id: mapIdRef.current,
+      songName,
+      notes,
+      audioFile,
+      duration,
+      createdAt: editingMap?.createdAt ?? Date.now(),
+      updatedAt: Date.now(),
+      isFinished: true,
+    };
+    await saveBuilderMap(mapData);
+    onFinish(mapData);
+  }, [audioFile, songName, notes, duration, editingMap, onFinish]);
+
+  /* ── Load a draft into the editor ── */
+  const handleLoadDraft = useCallback((draft: BuiltMapData) => {
+    mapIdRef.current = draft.id;
+    setAudioFile(draft.audioFile);
+    setSongName(draft.songName);
+    setNotes(draft.notes);
+    setDuration(draft.duration);
+    setPhase('editor');
+  }, []);
+
+  /* ── Delete a draft ── */
+  const handleDeleteDraft = useCallback(async (id: string) => {
+    await deleteBuilderMap(id);
+    setDrafts((prev) => prev.filter((d) => d.id !== id));
+  }, []);
+
+  /* ── Upload handler ── */
+  const handleFileSelect = useCallback((e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('audio/')) {
+      alert('Please select an audio file (MP3, WAV, etc.)');
+      return;
+    }
+    mapIdRef.current = `built-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    setNotes([]);
+    setSelectedNoteIdx(null);
+    setPlaybackTime(0);
+    setScrollLeft(0);
+    setAudioFile(file);
+  }, []);
+
+  /* ── Sorted notes for render ── */
+  const sortedNotes = useMemo(() => [...notes].sort((a, b) => a.time - b.time), [notes]);
+
+  /* ═══════ RENDER ═══════ */
+
+  /* ── Upload phase ── */
+  if (phase === 'upload') {
+    return (
+      <div className="builder-overlay">
+        <div className="builder-upload-panel">
+          <button className="builder-close-btn" onClick={onClose}>✕</button>
+          <h2 className="builder-title">Map Builder</h2>
+          <p className="builder-subtitle">Create your own beatmap — no AI needed</p>
+
+          <div className="builder-upload-area">
+            <label className="builder-upload-label">
+              <span className="builder-upload-icon">🎵</span>
+              <span>Upload an MP3 / audio file</span>
+              <input
+                type="file"
+                accept="audio/*"
+                onChange={handleFileSelect}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          <div className="builder-divider" />
+
+          <button
+            className="builder-drafts-btn"
+            onClick={() => {
+              loadBuilderMaps().then(setDrafts).catch(console.error);
+              setPhase('drafts');
+            }}
+          >
+            📂 Open Saved Drafts ({drafts.length})
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  /* ── Drafts phase ── */
+  if (phase === 'drafts') {
+    return (
+      <div className="builder-overlay">
+        <div className="builder-upload-panel" style={{ maxWidth: 600 }}>
+          <button className="builder-close-btn" onClick={() => setPhase('upload')}>← Back</button>
+          <h2 className="builder-title">Saved Drafts</h2>
+
+          {drafts.length === 0 && (
+            <p className="text-gray-400 text-sm mt-4">No saved drafts yet.</p>
+          )}
+
+          <div className="builder-drafts-list">
+            {drafts.map((d) => (
+              <div key={d.id} className="builder-draft-card">
+                <div className="builder-draft-info">
+                  <span className="builder-draft-name">{d.songName}</span>
+                  <span className="builder-draft-meta">
+                    {d.notes.length} notes · {d.isFinished ? 'Finished' : 'Draft'} ·{' '}
+                    {new Date(d.updatedAt).toLocaleDateString()}
+                  </span>
+                </div>
+                <div className="builder-draft-actions">
+                  <button className="builder-btn-sm builder-btn-primary" onClick={() => handleLoadDraft(d)}>
+                    Edit
+                  </button>
+                  <button
+                    className="builder-btn-sm builder-btn-danger"
+                    onClick={() => handleDeleteDraft(d.id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ── Editor phase ── */
+  return (
+    <div className="builder-editor">
+      {/* ── Top toolbar ── */}
+      <div className="builder-toolbar">
+        <button className="builder-toolbar-btn" onClick={onClose} title="Back to menu">
+          ← Menu
+        </button>
+
+        <input
+          className="builder-song-name-input"
+          type="text"
+          value={songName}
+          onChange={(e) => setSongName(e.target.value)}
+          placeholder="Song name..."
+        />
+
+        <div className="builder-toolbar-group">
+          <label className="builder-toolbar-label">
+            BPM
+            <input
+              type="number"
+              className="builder-toolbar-input"
+              value={bpm}
+              min={30}
+              max={300}
+              onChange={(e) => setBpm(Math.max(30, Math.min(300, Number(e.target.value) || 120)))}
+            />
+          </label>
+
+          <label className="builder-toolbar-label">
+            Snap
+            <select
+              className="builder-toolbar-select"
+              value={snapDivIdx}
+              onChange={(e) => setSnapDivIdx(Number(e.target.value))}
+            >
+              {SNAP_DIVISIONS.map((div, i) => (
+                <option key={div} value={i}>
+                  1/{div}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="builder-toolbar-label">
+            Zoom
+            <input
+              type="range"
+              className="builder-toolbar-range"
+              min={MIN_ZOOM}
+              max={MAX_ZOOM}
+              value={pxPerSec}
+              onChange={(e) => setPxPerSec(Number(e.target.value))}
+            />
+          </label>
+        </div>
+
+        <div className="builder-toolbar-group">
+          <button
+            className={`builder-toolbar-btn ${holdMode ? 'builder-toolbar-btn--active' : ''}`}
+            onClick={() => setHoldMode(!holdMode)}
+            title="Toggle hold-note mode"
+          >
+            {holdMode ? '🔗 Hold ON' : '🔗 Hold'}
+          </button>
+          {holdMode && (
+            <label className="builder-toolbar-label">
+              Length
+              <input
+                type="number"
+                className="builder-toolbar-input"
+                value={holdDuration}
+                step={0.1}
+                min={0.1}
+                max={5}
+                onChange={(e) => setHoldDuration(Math.max(0.1, Number(e.target.value) || 0.5))}
+              />
+              s
+            </label>
+          )}
+        </div>
+
+        <div className="builder-toolbar-group">
+          <button
+            className="builder-toolbar-btn"
+            onClick={() => {
+              if (isPlaying) stopPlayback();
+              else startPlayback();
+            }}
+          >
+            {isPlaying ? '⏸ Pause' : '▶ Play'}
+          </button>
+
+          <span className="builder-time-display">
+            {formatTime(playbackTime)} / {formatTime(duration)}
+          </span>
+        </div>
+
+        <div className="builder-toolbar-group builder-toolbar-right">
+          <button className="builder-toolbar-btn builder-btn-save" onClick={handleSave}>
+            💾 Save
+          </button>
+          <button className="builder-toolbar-btn builder-btn-finish" onClick={handleFinish}>
+            ✅ Finish
+          </button>
+        </div>
+      </div>
+
+      {/* ── Waveform ── */}
+      <div className="builder-waveform-container" onWheel={handleScroll}>
+        <canvas
+          ref={waveformCanvasRef}
+          className="builder-waveform-canvas"
+          onClick={handleWaveformClick}
+        />
+        {/* Playhead */}
+        <div
+          className="builder-playhead"
+          style={{ left: `${playbackTime * pxPerSec - scrollLeft}px` }}
+        />
+      </div>
+
+      {/* ── Note timeline / lanes ── */}
+      <div className="builder-lanes-wrapper" onWheel={handleScroll}>
+        {/* Lane labels */}
+        <div className="builder-lane-labels">
+          {LANE_LABELS.map((label, i) => (
+            <div key={i} className="builder-lane-label" style={{ borderLeftColor: LANE_COLORS[i] }}>
+              {label}
+            </div>
+          ))}
+        </div>
+
+        {/* Scrollable timeline */}
+        <div
+          ref={timelineRef}
+          className="builder-timeline"
+          onClick={handleTimelineClick}
+          onContextMenu={handleTimelineContextMenu}
+        >
+          <div className="builder-timeline-inner" style={{ width: totalWidth }}>
+            {/* Grid lines */}
+            {renderGridLines(duration, bpm, SNAP_DIVISIONS[snapDivIdx], pxPerSec, scrollLeft, timelineRef.current?.clientWidth ?? 800)}
+
+            {/* Lane backgrounds */}
+            {Array.from({ length: LANE_COUNT }).map((_, i) => (
+              <div
+                key={i}
+                className="builder-lane-bg"
+                style={{
+                  top: `${(i * 240) / LANE_COUNT}px`,
+                  height: `${240 / LANE_COUNT}px`,
+                  backgroundColor: i % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.05)',
+                }}
+              />
+            ))}
+
+            {/* Notes */}
+            {sortedNotes.map((note, idx) => {
+              const x = note.time * pxPerSec;
+              const y = (note.lane * 240) / LANE_COUNT;
+              const laneH = 240 / LANE_COUNT;
+              const holdW = note.holdDuration ? note.holdDuration * pxPerSec : 0;
+              const isSelected = idx === selectedNoteIdx;
+
+              // Only render if visible
+              const viewStart = scrollLeft - 20;
+              const viewEnd = scrollLeft + (timelineRef.current?.clientWidth ?? 800) + 20;
+              if (x + holdW < viewStart || x > viewEnd) return null;
+
+              return (
+                <div key={idx}>
+                  {/* Hold tail */}
+                  {holdW > 0 && (
+                    <div
+                      className="builder-note-hold"
+                      style={{
+                        left: x,
+                        top: y + laneH * 0.3,
+                        width: holdW,
+                        height: laneH * 0.4,
+                        backgroundColor: LANE_COLORS[note.lane] + '55',
+                        borderColor: LANE_COLORS[note.lane],
+                      }}
+                    />
+                  )}
+                  {/* Note head */}
+                  <div
+                    className={`builder-note ${isSelected ? 'builder-note--selected' : ''}`}
+                    style={{
+                      left: x - 8,
+                      top: y + laneH * 0.15,
+                      width: 16,
+                      height: laneH * 0.7,
+                      backgroundColor: LANE_COLORS[note.lane],
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedNoteIdx(idx);
+                    }}
+                  />
+                </div>
+              );
+            })}
+
+            {/* Playhead */}
+            <div
+              className="builder-timeline-playhead"
+              style={{ left: playbackTime * pxPerSec }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* ── Bottom info bar ── */}
+      <div className="builder-info-bar">
+        <span>{notes.length} notes placed</span>
+        <span>·</span>
+        <span>Left-click: place note</span>
+        <span>·</span>
+        <span>Right-click: remove note</span>
+        <span>·</span>
+        <span>Space: play/pause</span>
+        <span>·</span>
+        <span>Ctrl+Scroll: zoom</span>
+        <span>·</span>
+        <span>Scroll: pan</span>
+        {selectedNoteIdx !== null && (
+          <>
+            <span>·</span>
+            <span className="text-sky-400">
+              Selected: Lane {notes[selectedNoteIdx]?.lane + 1} @ {notes[selectedNoteIdx]?.time.toFixed(3)}s
+              {notes[selectedNoteIdx]?.holdDuration ? ` (hold ${notes[selectedNoteIdx]?.holdDuration?.toFixed(2)}s)` : ''}
+            </span>
+            <button
+              className="builder-btn-sm builder-btn-danger ml-2"
+              onClick={() => {
+                setNotes((prev) => prev.filter((_, i) => i !== selectedNoteIdx));
+                setSelectedNoteIdx(null);
+              }}
+            >
+              Delete
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+});
+
+MapBuilder.displayName = 'MapBuilder';
+
+/* ── Helpers ──────────────────────────────────────────────────────────── */
+
+function formatTime(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function renderGridLines(
+  duration: number,
+  bpm: number,
+  snapDiv: number,
+  pxPerSec: number,
+  scrollLeft: number,
+  viewWidth: number,
+): React.ReactNode[] {
+  const interval = 60 / bpm / snapDiv;
+  const startTime = Math.max(0, Math.floor((scrollLeft / pxPerSec) / interval) * interval);
+  const endTime = Math.min(duration, (scrollLeft + viewWidth) / pxPerSec + interval);
+
+  const lines: React.ReactNode[] = [];
+  const beatInterval = 60 / bpm;
+
+  for (let t = startTime; t <= endTime; t += interval) {
+    const x = t * pxPerSec;
+    const isBeat = Math.abs(t % beatInterval) < 0.001 || Math.abs((t % beatInterval) - beatInterval) < 0.001;
+    const isMeasure = Math.abs(t % (beatInterval * 4)) < 0.001 || Math.abs((t % (beatInterval * 4)) - (beatInterval * 4)) < 0.001;
+
+    lines.push(
+      <div
+        key={t.toFixed(4)}
+        className="builder-grid-line"
+        style={{
+          left: x,
+          opacity: isMeasure ? 0.5 : isBeat ? 0.3 : 0.12,
+          backgroundColor: isMeasure ? '#fff' : isBeat ? '#94a3b8' : '#475569',
+        }}
+      />
+    );
+
+    if (isMeasure) {
+      lines.push(
+        <span
+          key={`label-${t.toFixed(4)}`}
+          className="builder-grid-label"
+          style={{ left: x + 2 }}
+        >
+          {formatTime(t)}
+        </span>
+      );
+    }
+  }
+
+  return lines;
+}

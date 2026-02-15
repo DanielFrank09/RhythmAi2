@@ -1,20 +1,27 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { AudioEngine } from '../audio/AudioEngine';
+import { AudioEngineEvent } from '../audio/types';
 import { BeatmapGenerator, type Difficulty, type GeneratedBeatmap } from '../beatmap/BeatmapGenerator';
-import { GameEngine, GameEvent, TargetFPS, type ScoreState, HitJudgment, type PerfectHitSound } from '../engine/GameEngine';
+import { GameEngine, GameEvent, GameState, TargetFPS, type ScoreState, HitJudgment, type PerfectHitSound } from '../engine/GameEngine';
 import { SongSelect } from './Menu/SongSelect';
 import { Settings } from './Menu/Settings';
 import { GameUI } from './Game/GameUI';
 import { GameOver } from './Game/GameOver';
+import { MapBuilder, loadBuilderMaps, type BuiltMapData } from './Menu/MapBuilder';
+import type { BeatmapNote } from '../beatmap/BeatmapGenerator';
 import '../styles/global.css';
 import '../styles/components.css';
 
-type AppState = 'menu' | 'loading' | 'playing' | 'game-over';
+type AppState = 'menu' | 'loading' | 'playing' | 'game-over' | 'builder';
 type GameOutcome = 'win' | 'lose';
+type HealthBarColor = 'green' | 'red' | 'blue' | 'yellow' | 'white';
 
 const MISS_HEALTH_DELTA = -0.12;
 const GOOD_HEALTH_DELTA = Math.abs(MISS_HEALTH_DELTA) / 3;
 const PERFECT_HEALTH_DELTA = (Math.abs(MISS_HEALTH_DELTA) * 2) / 3;
+const PASSIVE_HEALTH_DRAIN_PER_SECOND = 0.02;
+const TRACK_END_EPSILON_SECONDS = 0.15;
+const TRACK_END_FORCE_FINISH_DELAY_MS = 450;
 
 interface SongBestRecord {
   songId: string;
@@ -33,20 +40,52 @@ function normalizeSongBestRecords(raw: unknown): Record<string, SongBestRecord> 
   if (!raw || typeof raw !== 'object') return {};
 
   const output: Record<string, SongBestRecord> = {};
+  const difficulties: Difficulty[] = ['easy', 'medium', 'hard', 'extreme', 'deadly'];
+
   for (const [songId, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!value || typeof value !== 'object') continue;
 
     const entry = value as SongBestRecord & LegacySongBestRecord;
     if (entry.byDifficulty && typeof entry.byDifficulty === 'object') {
+      const byDifficulty: SongBestRecord['byDifficulty'] = {};
+      for (const difficulty of difficulties) {
+        const record = (entry.byDifficulty as Partial<Record<Difficulty, unknown>>)[difficulty];
+        if (!record || typeof record !== 'object') continue;
+
+        const maybeRecord = record as { bestScore?: unknown; bestAccuracy?: unknown };
+        if (
+          typeof maybeRecord.bestScore === 'number' &&
+          Number.isFinite(maybeRecord.bestScore) &&
+          maybeRecord.bestScore > 0 &&
+          typeof maybeRecord.bestAccuracy === 'number' &&
+          Number.isFinite(maybeRecord.bestAccuracy)
+        ) {
+          byDifficulty[difficulty] = {
+            bestScore: maybeRecord.bestScore,
+            bestAccuracy: maybeRecord.bestAccuracy,
+          };
+        }
+      }
+
+      if (Object.keys(byDifficulty).length === 0) {
+        continue;
+      }
+
       output[songId] = {
         songId,
         songName: typeof entry.songName === 'string' ? entry.songName : songId,
-        byDifficulty: entry.byDifficulty,
+        byDifficulty,
       };
       continue;
     }
 
-    if (typeof entry.bestScore === 'number' && typeof entry.bestAccuracy === 'number') {
+    if (
+      typeof entry.bestScore === 'number' &&
+      Number.isFinite(entry.bestScore) &&
+      entry.bestScore > 0 &&
+      typeof entry.bestAccuracy === 'number' &&
+      Number.isFinite(entry.bestAccuracy)
+    ) {
       output[songId] = {
         songId,
         songName: typeof entry.songName === 'string' ? entry.songName : songId,
@@ -81,6 +120,9 @@ export function App() {
   const [isLoadingBeatmap, setIsLoadingBeatmap] = useState(false);
   const [beatmapProgress, setBeatmapProgress] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
+  const [builtSongIds, setBuiltSongIds] = useState<Set<string>>(new Set());
+  const [editingBuiltMap, setEditingBuiltMap] = useState<BuiltMapData | null>(null);
+  const builtMapsRef = useRef<Map<string, BuiltMapData>>(new Map());
   const [currentFPS, setCurrentFPS] = useState<TargetFPS>(TargetFPS.FPS_100);
   const [musicVolume, setMusicVolume] = useState<number>(() => {
     const saved = localStorage.getItem('musicVolume');
@@ -105,6 +147,13 @@ export function App() {
   const [ghostKeyEnabled, setGhostKeyEnabled] = useState<boolean>(() => {
     const saved = localStorage.getItem('ghostKeyEnabled');
     return saved ? JSON.parse(saved) : true;
+  });
+  const [healthBarColor, setHealthBarColor] = useState<HealthBarColor>(() => {
+    const saved = localStorage.getItem('healthBarColor');
+    if (saved === 'green' || saved === 'red' || saved === 'blue' || saved === 'yellow' || saved === 'white') {
+      return saved;
+    }
+    return 'red';
   });
   const [leaderboardRuns] = useState<Array<{
     score: number;
@@ -140,10 +189,32 @@ export function App() {
   const currentSongRef = useRef<{ file: File; difficulty: Difficulty; beatmap: GeneratedBeatmap; songId: string; songName: string } | null>(null);
   const currentSongMetaRef = useRef<{ songId: string; songName: string } | null>(null);
   const uiIntervalRef = useRef<number | null>(null);
+  const lastPlayerInputAtRef = useRef<number>(performance.now());
+  const lastDrainTickAtRef = useRef<number | null>(null);
+  const nearTrackEndAtRef = useRef<number | null>(null);
+  const audioEndedUnsubscribeRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     localStorage.setItem('songBestRecords', JSON.stringify(songBestRecords));
   }, [songBestRecords]);
+
+  // ── Load built maps on mount ───────────────────────────────────────────
+  useEffect(() => {
+    loadBuilderMaps()
+      .then((maps) => {
+        const ids = new Set<string>();
+        const mapById = new Map<string, BuiltMapData>();
+        for (const m of maps) {
+          if (m.isFinished) {
+            ids.add(m.id);
+            mapById.set(m.id, m);
+          }
+        }
+        setBuiltSongIds(ids);
+        builtMapsRef.current = mapById;
+      })
+      .catch(console.error);
+  }, [appState]); // re-scan when coming back from builder
 
   const applyHealthDelta = useCallback((delta: number, engine: GameEngine) => {
     if (failTriggeredRef.current) return;
@@ -174,6 +245,7 @@ export function App() {
     });
 
     engine.on(GameEvent.NOTE_HIT, (payload: unknown) => {
+      lastPlayerInputAtRef.current = performance.now();
       const { judgment, points, multiplier } = payload as { judgment: HitJudgment; points: number; multiplier: number };
       // Update all states in a batch to ensure they're synced
       setJudgmentKey((k) => {
@@ -185,14 +257,17 @@ export function App() {
         return newKey;
       });
 
-      if (judgment === HitJudgment.PERFECT) {
-        applyHealthDelta(PERFECT_HEALTH_DELTA, engine);
-      } else {
-        applyHealthDelta(GOOD_HEALTH_DELTA, engine);
+      if (points > 0) {
+        if (judgment === HitJudgment.PERFECT) {
+          applyHealthDelta(PERFECT_HEALTH_DELTA, engine);
+        } else {
+          applyHealthDelta(GOOD_HEALTH_DELTA, engine);
+        }
       }
     });
 
     engine.on(GameEvent.NOTE_MISS, () => {
+      lastPlayerInputAtRef.current = performance.now();
       setJudgmentKey((k) => {
         const newKey = k + 1;
         setLastJudgment('miss');
@@ -214,10 +289,12 @@ export function App() {
       const copy = { ...score, judgments: { ...score.judgments } };
       scoreRef.current = copy;
       setScore(copy);
+      const totalJudgedNotes = copy.judgments.perfect + copy.judgments.good + copy.judgments.miss;
+      const hasMeaningfulCompletion = totalJudgedNotes > 0 && copy.score > 0;
       const isLoss = gameOutcomeRef.current === 'lose';
       const meta = currentSongMetaRef.current;
       const activeDifficulty = currentSongRef.current?.difficulty;
-      if (!isLoss && meta && activeDifficulty) {
+      if (!isLoss && hasMeaningfulCompletion && meta && activeDifficulty) {
         setSongBestRecords((prev) => {
           const existing = prev[meta.songId];
           const existingForDifficulty = existing?.byDifficulty?.[activeDifficulty];
@@ -269,37 +346,89 @@ export function App() {
   // ── Start batched UI updates ───────────────────────────────────────────
   const startUIUpdates = useCallback((audioEngine: AudioEngine) => {
     if (uiIntervalRef.current !== null) cancelAnimationFrame(uiIntervalRef.current);
+    lastDrainTickAtRef.current = performance.now();
+    nearTrackEndAtRef.current = null;
 
     const tick = () => {
+      const engine = gameEngineRef.current;
+      const now = performance.now();
+      const previousTick = lastDrainTickAtRef.current ?? now;
+      const deltaSeconds = Math.max(0, (now - previousTick) / 1000);
+      lastDrainTickAtRef.current = now;
+
+      if (engine && engine.getState() === GameState.PLAYING && !failTriggeredRef.current) {
+        if (deltaSeconds > 0) {
+          applyHealthDelta(-PASSIVE_HEALTH_DRAIN_PER_SECOND * deltaSeconds, engine);
+        }
+      }
+
       if (audioEngine.getDuration() > 0) {
         const currentTime = audioEngine.getCurrentTime();
-        const p = currentTime / audioEngine.getDuration();
+        const duration = audioEngine.getDuration();
+        const p = currentTime / duration;
         progressRef.current = p;
         setProgress(p);
         // Always spread to create a new reference so React re-renders
         const s = scoreRef.current;
         setScore({ ...s, judgments: { ...s.judgments } });
+
+        if (engine && engine.getState() === GameState.PLAYING && duration > 0 && currentTime >= duration - TRACK_END_EPSILON_SECONDS) {
+          if (nearTrackEndAtRef.current === null) {
+            nearTrackEndAtRef.current = now;
+          } else if (now - nearTrackEndAtRef.current >= TRACK_END_FORCE_FINISH_DELAY_MS) {
+            if (uiIntervalRef.current !== null) {
+              cancelAnimationFrame(uiIntervalRef.current);
+              uiIntervalRef.current = null;
+            }
+            lastDrainTickAtRef.current = null;
+            nearTrackEndAtRef.current = null;
+            engine.endGame();
+            return;
+          }
+        } else {
+          nearTrackEndAtRef.current = null;
+        }
       }
       uiIntervalRef.current = requestAnimationFrame(tick);
     };
     uiIntervalRef.current = requestAnimationFrame(tick);
-  }, []);
+  }, [applyHealthDelta]);
 
   const stopUIUpdates = useCallback(() => {
     if (uiIntervalRef.current !== null) {
       cancelAnimationFrame(uiIntervalRef.current);
       uiIntervalRef.current = null;
     }
+    lastDrainTickAtRef.current = null;
+    nearTrackEndAtRef.current = null;
+  }, []);
+
+  const clearAudioEndedListener = useCallback(() => {
+    audioEndedUnsubscribeRef.current?.();
+    audioEndedUnsubscribeRef.current = null;
   }, []);
 
   // ── Cleanup on unmount ─────────────────────────────────────────────────
   useEffect(() => {
     return () => {
+      clearAudioEndedListener();
       stopUIUpdates();
       gameEngineRef.current?.dispose();
       void audioEngineRef.current?.dispose();
     };
-  }, [stopUIUpdates]);
+  }, [clearAudioEndedListener, stopUIUpdates]);
+
+  useEffect(() => {
+    if (appState !== 'playing') return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      lastPlayerInputAtRef.current = performance.now();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [appState]);
 
   // ── Handle canvas resize ──────────────────────────────────────────────
   useEffect(() => {
@@ -331,6 +460,7 @@ export function App() {
       currentSongMetaRef.current = { songId, songName };
       setHealth(1);
       healthRef.current = 1;
+      lastPlayerInputAtRef.current = performance.now();
       setGameOutcome('win');
       gameOutcomeRef.current = 'win';
       failTriggeredRef.current = false;
@@ -388,6 +518,13 @@ export function App() {
       // Start playback
       await audioEngine.play();
       gameEngine.start();
+      clearAudioEndedListener();
+      audioEndedUnsubscribeRef.current = audioEngine.on(AudioEngineEvent.ENDED, () => {
+        if (gameEngineRef.current && gameEngineRef.current.getState() === GameState.PLAYING) {
+          stopUIUpdates();
+          gameEngineRef.current.endGame();
+        }
+      });
       startUIUpdates(audioEngine);
       setAppState('playing');
       
@@ -405,7 +542,7 @@ export function App() {
     } finally {
       setIsLoadingBeatmap(false);
     }
-  }, [createGameEngine, ghostKeyEnabled, missDipEnabled, musicVolume, sfxVolume, startUIUpdates]);
+  }, [clearAudioEndedListener, createGameEngine, ghostKeyEnabled, missDipEnabled, musicVolume, sfxVolume, startUIUpdates, stopUIUpdates]);
 
   // ── Restart ────────────────────────────────────────────────────────────
   const handleRestart = useCallback(async () => {
@@ -443,6 +580,7 @@ export function App() {
       currentSongMetaRef.current = { songId: current.songId, songName: current.songName };
       setHealth(1);
       healthRef.current = 1;
+      lastPlayerInputAtRef.current = performance.now();
       setGameOutcome('win');
       gameOutcomeRef.current = 'win';
       failTriggeredRef.current = false;
@@ -452,6 +590,13 @@ export function App() {
       audioEngine.seek(0);
       await audioEngine.play();
       gameEngine.start();
+      clearAudioEndedListener();
+      audioEndedUnsubscribeRef.current = audioEngine.on(AudioEngineEvent.ENDED, () => {
+        if (gameEngineRef.current && gameEngineRef.current.getState() === GameState.PLAYING) {
+          stopUIUpdates();
+          gameEngineRef.current.endGame();
+        }
+      });
       startUIUpdates(audioEngine);
       setAppState('playing');
       
@@ -461,10 +606,11 @@ export function App() {
       console.error('Failed to restart:', err);
       setAppState('menu');
     }
-  }, [createGameEngine, ghostKeyEnabled, missDipEnabled, musicVolume, sfxVolume, startUIUpdates]);
+  }, [clearAudioEndedListener, createGameEngine, ghostKeyEnabled, missDipEnabled, musicVolume, sfxVolume, startUIUpdates, stopUIUpdates]);
 
   // ── Main Menu ──────────────────────────────────────────────────────────
   const handleMainMenu = useCallback(() => {
+    clearAudioEndedListener();
     stopUIUpdates();
     audioEngineRef.current?.stop();
     gameEngineRef.current?.dispose();
@@ -478,7 +624,7 @@ export function App() {
     gameOutcomeRef.current = 'win';
     failTriggeredRef.current = false;
     setAppState('menu');
-  }, [stopUIUpdates]);
+  }, [clearAudioEndedListener, stopUIUpdates]);
 
   const handleFPSChange = useCallback((fps: TargetFPS) => {
     setCurrentFPS(fps);
@@ -526,6 +672,114 @@ export function App() {
     gameEngineRef.current?.setGhostKeyEnabled(enabled);
   }, []);
 
+  const handleHealthBarColorChange = useCallback((color: HealthBarColor) => {
+    setHealthBarColor(color);
+    localStorage.setItem('healthBarColor', color);
+  }, []);
+
+  // ── Builder ───────────────────────────────────────────────────────────────────
+  const handleOpenBuilder = useCallback(() => {
+    setEditingBuiltMap(null);
+    setAppState('builder');
+  }, []);
+
+  const handleCloseBuilder = useCallback(() => {
+    setEditingBuiltMap(null);
+    setAppState('menu');
+  }, []);
+
+  const handleFinishBuiltMap = useCallback((data: BuiltMapData) => {
+    builtMapsRef.current.set(data.id, data);
+    setBuiltSongIds((prev) => new Set([...prev, data.id]));
+    setEditingBuiltMap(null);
+    setAppState('menu');
+  }, []);
+
+  const handleStartBuiltMap = useCallback(async (
+    file: File,
+    builtNotes: BeatmapNote[],
+    songId: string,
+    songName: string,
+  ) => {
+    try {
+      setIsLoadingBeatmap(true);
+      setBeatmapProgress(0);
+      setCurrentSongName(songName);
+      currentSongMetaRef.current = { songId, songName };
+      setHealth(1);
+      healthRef.current = 1;
+      lastPlayerInputAtRef.current = performance.now();
+      setGameOutcome('win');
+      gameOutcomeRef.current = 'win';
+      failTriggeredRef.current = false;
+      setIsPaused(false);
+      setAppState('loading');
+
+      if (!audioEngineRef.current) {
+        audioEngineRef.current = new AudioEngine({ audioOffset: 0, volume: musicVolume });
+      }
+      const audioEngine = audioEngineRef.current;
+      audioEngine.setVolume(musicVolume);
+
+      await audioEngine.load(file);
+      setBeatmapProgress(100);
+
+      const audioBuffer = audioEngine.getAudioBuffer();
+      if (!audioBuffer) throw new Error('Failed to load audio buffer');
+
+      const beatmap = {
+        notes: builtNotes,
+        bpm: 120,
+        duration: audioBuffer.duration,
+        difficulty: 'hard' as const,
+        laneCount: 4,
+      };
+
+      currentSongRef.current = { file, difficulty: 'hard', beatmap, songId, songName };
+
+      gameEngineRef.current?.dispose();
+
+      const gameEngine = createGameEngine(audioEngine);
+      if (!gameEngine) throw new Error('Canvas not available');
+      gameEngineRef.current = gameEngine;
+      gameEngine.setMusicVolume(musicVolume);
+      gameEngine.setSfxVolume(sfxVolume);
+      gameEngine.setMissDipEnabled(missDipEnabled);
+      gameEngine.setGhostKeyEnabled(ghostKeyEnabled);
+
+      gameEngine.loadBeatmap(builtNotes);
+
+      setScore({ ...INITIAL_SCORE });
+      setProgress(0);
+      setLastJudgment(null);
+      setHealth(1);
+      healthRef.current = 1;
+      setGameOutcome('win');
+      gameOutcomeRef.current = 'win';
+      failTriggeredRef.current = false;
+
+      await audioEngine.play();
+      gameEngine.start();
+      clearAudioEndedListener();
+      audioEndedUnsubscribeRef.current = audioEngine.on(AudioEngineEvent.ENDED, () => {
+        if (gameEngineRef.current && gameEngineRef.current.getState() === GameState.PLAYING) {
+          stopUIUpdates();
+          gameEngineRef.current.endGame();
+        }
+      });
+      startUIUpdates(audioEngine);
+      setAppState('playing');
+
+      setTimeout(() => gameEngine.resize(), 0);
+    } catch (err) {
+      console.error('Failed to start built map:', err);
+      alert(`Error: ${(err as Error).message}`);
+      setAppState('menu');
+    } finally {
+      setIsLoadingBeatmap(false);
+    }
+  }, [clearAudioEndedListener, createGameEngine, ghostKeyEnabled, missDipEnabled, musicVolume, sfxVolume, startUIUpdates, stopUIUpdates]);
+
   // ── Render ─────────────────────────────────────────────────────────────
   const isPlaying = appState === 'playing' || appState === 'game-over';
 
@@ -545,6 +799,7 @@ export function App() {
             lastPoints={lastPoints}
             lastMultiplier={lastMultiplier}
             songName={currentSongName}
+            healthBarColor={healthBarColor}
             musicVolume={musicVolume}
             sfxVolume={sfxVolume}
             perfectHitSound={perfectHitSound}
@@ -567,9 +822,12 @@ export function App() {
       {appState === 'menu' && (
         <SongSelect
           onStartGame={handleStartGame}
+          onStartBuiltMap={handleStartBuiltMap}
           isLoading={isLoadingBeatmap}
           bestRecords={songBestRecords}
+          builtSongIds={builtSongIds}
           onOpenSettings={handleOpenSettings}
+          onOpenBuilder={handleOpenBuilder}
         />
       )}
 
@@ -599,7 +857,17 @@ export function App() {
           onMissDipEnabledChange={handleMissDipEnabledChange}
           ghostKeyEnabled={ghostKeyEnabled}
           onGhostKeyEnabledChange={handleGhostKeyEnabledChange}
+          healthBarColor={healthBarColor}
+          onHealthBarColorChange={handleHealthBarColorChange}
           onClose={handleCloseSettings}
+        />
+      )}
+
+      {appState === 'builder' && (
+        <MapBuilder
+          onClose={handleCloseBuilder}
+          onFinish={handleFinishBuiltMap}
+          editingMap={editingBuiltMap}
         />
       )}
     </div>

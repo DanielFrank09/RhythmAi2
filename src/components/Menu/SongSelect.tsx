@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo, useState, useEffect, type ChangeEvent, type DragEvent } from 'react';
-import type { Difficulty } from '../../beatmap/BeatmapGenerator';
+import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
+import { loadBuilderMaps, type BuiltMapData } from './MapBuilder';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
 type SongTab = 'builtin' | 'personal' | 'youtube' | 'yt-mp3';
@@ -131,13 +132,16 @@ const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
 /* ── Props ────────────────────────────────────────────────────────────── */
 interface SongSelectProps {
   onStartGame: (file: File, difficulty: Difficulty, songId: string, songName: string) => void;
+  onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string) => void;
   isLoading: boolean;
   bestRecords: Record<string, {
     songId: string;
     songName: string;
     byDifficulty: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number }>>;
   }>;
+  builtSongIds?: Set<string>;
   onOpenSettings?: () => void;
+  onOpenBuilder?: () => void;
 }
 
 function fileNameToTitle(fileName: string): string {
@@ -176,11 +180,12 @@ const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
 };
 
 /* ── Component ────────────────────────────────────────────────────────── */
-export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestRecords, onOpenSettings }) => {
+export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder }) => {
   const [activeTab, setActiveTab] = useState<SongTab>('builtin');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty | null>(null);
   const [personalSongs, setPersonalSongs] = useState<SongEntry[]>([]);
+  const [builtMaps, setBuiltMaps] = useState<BuiltMapData[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
 
   // Load personal songs from IndexedDB on mount
@@ -188,6 +193,13 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
     loadPersonalSongsFromDb()
       .then((songsFromDb) => setPersonalSongs(songsFromDb))
       .catch((error) => console.error('Failed to load personal songs from IndexedDB', error));
+  }, []);
+
+  // Load built maps from builder IDB
+  useEffect(() => {
+    loadBuilderMaps()
+      .then((maps) => setBuiltMaps(maps.filter((m) => m.isFinished)))
+      .catch(console.error);
   }, []);
 
   // Save personal songs to IndexedDB whenever they change
@@ -198,19 +210,38 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
   }, [personalSongs]);
 
   /* Derived */
+  const builtSongEntries = useMemo<SongEntry[]>(() =>
+    builtMaps.map((m) => ({
+      id: m.id,
+      name: m.songName,
+      source: 'personal' as const,
+      file: m.audioFile,
+    })),
+    [builtMaps]
+  );
+
+  const builtNotesLookup = useMemo<Map<string, BeatmapNote[]>>(() => {
+    const map = new Map<string, BeatmapNote[]>();
+    builtMaps.forEach((m) => map.set(m.id, m.notes));
+    return map;
+  }, [builtMaps]);
+
   const songs = useMemo(() => {
     if (activeTab === 'builtin') return BUILT_IN_SONGS;
-    if (activeTab === 'personal') return personalSongs;
+    if (activeTab === 'personal') return [...builtSongEntries, ...personalSongs];
     if (activeTab === 'youtube') return YOUTUBE_SONGS;
     return YT_MP3_SONGS;
-  }, [activeTab, personalSongs]);
+  }, [activeTab, personalSongs, builtSongEntries]);
 
   const selectedSong = useMemo(() => songs.find((s) => s.id === selectedSongId) ?? null, [songs, selectedSongId]);
   const selectedSongRecord = useMemo(
     () => (selectedSongId ? bestRecords[selectedSongId] : undefined),
     [bestRecords, selectedSongId]
   );
-  const canStart = Boolean(selectedSong && selectedDifficulty && (selectedSong.file || selectedSong.path));
+  const selectedIsBuilt = selectedSongId ? (builtSongIds?.has(selectedSongId) ?? false) : false;
+  const canStart = selectedIsBuilt
+    ? Boolean(selectedSong && selectedSong.file)
+    : Boolean(selectedSong && selectedDifficulty && (selectedSong.file || selectedSong.path));
 
   /* Handlers */
   const handleTabChange = useCallback((tab: SongTab) => {
@@ -260,7 +291,18 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
   }, []);
 
   const handleStartGame = useCallback(async () => {
-    if (!selectedSong || !selectedDifficulty) return;
+    if (!selectedSong) return;
+
+    // Built map — use onStartBuiltMap instead
+    if (selectedIsBuilt && selectedSong.file && onStartBuiltMap) {
+      const builtNotes = builtNotesLookup.get(selectedSong.id);
+      if (builtNotes) {
+        onStartBuiltMap(selectedSong.file, builtNotes, selectedSong.id, selectedSong.name);
+        return;
+      }
+    }
+
+    if (!selectedDifficulty) return;
 
     // Handle personal songs with File objects
     if (selectedSong.file) {
@@ -283,7 +325,7 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
         console.error('Error loading song:', error);
       }
     }
-  }, [onStartGame, selectedDifficulty, selectedSong]);
+  }, [onStartGame, onStartBuiltMap, selectedDifficulty, selectedSong, selectedIsBuilt, builtNotesLookup]);
 
   const handleRenamePersonalSong = useCallback((songId: string) => {
     setPersonalSongs((prev) => {
@@ -356,6 +398,15 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
             />
           </label>
 
+          {onOpenBuilder && (
+            <button
+              onClick={onOpenBuilder}
+              className="rounded-md border border-blue-500 bg-blue-500/10 px-3 py-1.5 text-sm font-semibold text-blue-400 transition hover:bg-blue-500/20 hover:text-blue-300"
+            >
+              🛠 Map Builder
+            </button>
+          )}
+
           {onOpenSettings && (
             <button
               onClick={onOpenSettings}
@@ -412,6 +463,7 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
                 const record = bestRecords[song.id];
                 const hardestCleared = getHardestClearedDifficulty(record?.byDifficulty);
                 const isPersonal = song.source === 'personal';
+                const isBuilt = builtSongIds?.has(song.id) ?? false;
 
                 return (
                   <div key={song.id} className="relative max-w-[320px] w-full">
@@ -434,13 +486,16 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
                       aria-pressed={isSelected}
                     >
                       <span className="block text-base font-black leading-tight pr-20" style={{ fontFamily: 'Comic Sans MS, Chalkboard SE, Comic Neue, cursive' }}>{song.name}</span>
-                      {hardestCleared && (
-                        <span
-                          className={`mt-2 inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${HARDEST_DIFFICULTY_STYLES[hardestCleared]}`}
-                        >
-                          Hardest: {hardestCleared}
-                        </span>
-                      )}
+                      <div className="mt-2 flex items-center gap-2 flex-wrap">
+                        {isBuilt && <span className="built-badge">Built</span>}
+                        {hardestCleared && (
+                          <span
+                            className={`inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${HARDEST_DIFFICULTY_STYLES[hardestCleared]}`}
+                          >
+                            Hardest: {hardestCleared}
+                          </span>
+                        )}
+                      </div>
                     </button>
 
                     {isPersonal && (
