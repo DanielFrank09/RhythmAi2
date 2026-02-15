@@ -1536,6 +1536,39 @@
   animation: slideUp var(--transition-normal) ease-out;
 }
 
+.settings-panel--light {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #0f172a;
+  box-shadow: var(--shadow-2xl);
+}
+
+.settings-panel--light .settings__title,
+.settings-panel--light .settings__section-title,
+.settings-panel--light .settings__audio-label,
+.settings-panel--light .settings__audio-toggle-label,
+.settings-panel--light .settings__fps-label,
+.settings-panel--light .settings__close {
+  color: #0f172a;
+}
+
+.settings-panel--light .settings__section-desc,
+.settings-panel--light .settings__audio-value,
+.settings-panel--light .settings__fps-desc,
+.settings-panel--light .settings__info {
+  color: #334155;
+}
+
+.settings-panel--light .settings__audio-select,
+.settings-panel--light .settings__audio-slider,
+.settings-panel--light .settings__fps-option,
+.settings-panel--light .settings__reset-btn,
+.settings-panel--light .keybind-button {
+  background: #f8fafc;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+
 @keyframes slideUp {
   from {
     opacity: 0;
@@ -2693,16 +2726,16 @@
 
 .builder-lanes-wrapper {
   display: flex;
-  flex: 0 0 auto;
-  height: 240px;
+  flex: 1;
+  min-height: 420px;
   overflow: hidden;
 }
 
 .builder-lane-labels {
   display: flex;
   flex-direction: column;
-  width: 36px;
-  height: 240px;
+  width: 64px;
+  height: 100%;
   flex-shrink: 0;
   background: #1e1e2e;
   border-right: 1px solid #334155;
@@ -2713,8 +2746,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 800;
-  font-size: 14px;
+  font-weight: 900;
+  font-size: 22px;
   color: #e2e8f0;
   border-left: 3px solid;
 }
@@ -2724,13 +2757,13 @@
   position: relative;
   overflow-x: auto;
   overflow-y: hidden;
-  height: 240px;
+  height: 100%;
   cursor: crosshair;
 }
 
 .builder-timeline-inner {
   position: relative;
-  height: 240px;
+  height: 100%;
 }
 
 .builder-lane-bg {
@@ -2767,11 +2800,11 @@
 
 .builder-note {
   position: absolute;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: pointer;
   transition: box-shadow 0.1s;
   z-index: 5;
-  box-shadow: 0 0 4px rgba(0,0,0,0.5);
+  box-shadow: 0 0 6px rgba(0,0,0,0.55);
 }
 .builder-note:hover {
   box-shadow: 0 0 10px rgba(255,255,255,0.4);
@@ -2874,5 +2907,26 @@
   background: #3b82f6;
   border-radius: 6px;
   line-height: 1.4;
+}
+
+/* ── Menu light mode (menu only, not gameplay) ── */
+
+.menu-root--light {
+  background: #f8fafc !important;
+}
+
+.menu-root--light,
+.menu-root--light * {
+  color: #000 !important;
+}
+
+.menu-root--light .song-card,
+.menu-root--light .song-list,
+.menu-root--light [class*='bg-game-panel'] {
+  background-color: #ffffff !important;
+}
+
+.menu-root--light a {
+  color: #1d4ed8 !important;
 }
 

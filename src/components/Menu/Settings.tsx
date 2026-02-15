@@ -38,6 +38,8 @@ interface SettingsProps {
   onGhostKeyEnabledChange: (enabled: boolean) => void;
   healthBarColor: 'green' | 'red' | 'blue' | 'yellow' | 'white';
   onHealthBarColorChange: (color: 'green' | 'red' | 'blue' | 'yellow' | 'white') => void;
+  menuLightMode: boolean;
+  onMenuLightModeChange: (enabled: boolean) => void;
   onClose: () => void;
 }
 
@@ -49,7 +51,7 @@ interface SettingsProps {
  * - 100 FPS: Balanced performance and precision (recommended)
  * - 144 FPS: Maximum precision for high-refresh displays
  */
-export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, perfectHitSound, onPerfectHitSoundChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, healthBarColor, onHealthBarColorChange, onClose }) => {
+export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, perfectHitSound, onPerfectHitSoundChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, healthBarColor, onHealthBarColorChange, menuLightMode, onMenuLightModeChange, onClose }) => {
   const [editingLane, setEditingLane] = useState<number | null>(null);
   
   const fpsOptions = [
@@ -72,7 +74,7 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
 
   return (
     <div className="settings-overlay" onClick={onClose}>
-      <div className="settings-panel" onClick={(e) => e.stopPropagation()}>
+      <div className={`settings-panel ${menuLightMode ? 'settings-panel--light' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div className="settings__header">
           <h2 className="settings__title">Settings</h2>
           <button className="settings__close" onClick={onClose} aria-label="Close settings">
@@ -230,6 +232,20 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
                 ))}
               </select>
               <div className="settings__audio-value">{healthBarColor}</div>
+            </div>
+
+            <div className="settings__audio-row">
+              <div className="settings__audio-label">Menu Light Mode</div>
+              <label className="settings__audio-toggle-label">
+                <input
+                  className="settings__audio-checkbox"
+                  type="checkbox"
+                  checked={menuLightMode}
+                  onChange={(e) => onMenuLightModeChange(e.target.checked)}
+                />
+                <span>{menuLightMode ? 'Enabled' : 'Disabled'}</span>
+              </label>
+              <div className="settings__audio-value">{menuLightMode ? 'On' : 'Off'}</div>
             </div>
           </div>
         </div>

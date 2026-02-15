@@ -12,7 +12,7 @@ import type { BeatmapNote } from '../beatmap/BeatmapGenerator';
 import '../styles/global.css';
 import '../styles/components.css';
 
-type AppState = 'menu' | 'loading' | 'playing' | 'game-over' | 'builder';
+type AppState = 'menu' | 'loading' | 'playing' | 'game-over' | 'builder' | 'builder-test-complete';
 type GameOutcome = 'win' | 'lose';
 type HealthBarColor = 'green' | 'red' | 'blue' | 'yellow' | 'white';
 
@@ -122,7 +122,13 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [builtSongIds, setBuiltSongIds] = useState<Set<string>>(new Set());
   const [editingBuiltMap, setEditingBuiltMap] = useState<BuiltMapData | null>(null);
+  const [builderTestMap, setBuilderTestMap] = useState<BuiltMapData | null>(null);
   const builtMapsRef = useRef<Map<string, BuiltMapData>>(new Map());
+  const isBuilderTestRef = useRef(false);
+  const [menuLightMode, setMenuLightMode] = useState<boolean>(() => {
+    const saved = localStorage.getItem('menuLightMode');
+    return saved ? JSON.parse(saved) : false;
+  });
   const [currentFPS, setCurrentFPS] = useState<TargetFPS>(TargetFPS.FPS_100);
   const [musicVolume, setMusicVolume] = useState<number>(() => {
     const saved = localStorage.getItem('musicVolume');
@@ -289,12 +295,13 @@ export function App() {
       const copy = { ...score, judgments: { ...score.judgments } };
       scoreRef.current = copy;
       setScore(copy);
+      const isBuilderTest = isBuilderTestRef.current;
       const totalJudgedNotes = copy.judgments.perfect + copy.judgments.good + copy.judgments.miss;
       const hasMeaningfulCompletion = totalJudgedNotes > 0 && copy.score > 0;
       const isLoss = gameOutcomeRef.current === 'lose';
       const meta = currentSongMetaRef.current;
       const activeDifficulty = currentSongRef.current?.difficulty;
-      if (!isLoss && hasMeaningfulCompletion && meta && activeDifficulty) {
+      if (!isBuilderTest && !isLoss && hasMeaningfulCompletion && meta && activeDifficulty) {
         setSongBestRecords((prev) => {
           const existing = prev[meta.songId];
           const existingForDifficulty = existing?.byDifficulty?.[activeDifficulty];
@@ -322,7 +329,7 @@ export function App() {
         });
       }
       setIsPaused(false);
-      setAppState('game-over');
+      setAppState(isBuilderTest ? 'builder-test-complete' : 'game-over');
     });
   }, [applyHealthDelta]);
 
@@ -623,6 +630,8 @@ export function App() {
     setGameOutcome('win');
     gameOutcomeRef.current = 'win';
     failTriggeredRef.current = false;
+    isBuilderTestRef.current = false;
+    setBuilderTestMap(null);
     setAppState('menu');
   }, [clearAudioEndedListener, stopUIUpdates]);
 
@@ -677,19 +686,27 @@ export function App() {
     localStorage.setItem('healthBarColor', color);
   }, []);
 
+  const handleMenuLightModeChange = useCallback((enabled: boolean) => {
+    setMenuLightMode(enabled);
+    localStorage.setItem('menuLightMode', JSON.stringify(enabled));
+  }, []);
+
   // ── Builder ───────────────────────────────────────────────────────────────────
   const handleOpenBuilder = useCallback(() => {
     setEditingBuiltMap(null);
+    setBuilderTestMap(null);
     setAppState('builder');
   }, []);
 
   const handleEditBuiltMap = useCallback((mapData: BuiltMapData) => {
     setEditingBuiltMap(mapData);
+    setBuilderTestMap(null);
     setAppState('builder');
   }, []);
 
   const handleCloseBuilder = useCallback(() => {
     setEditingBuiltMap(null);
+    setBuilderTestMap(null);
     setAppState('menu');
   }, []);
 
@@ -707,6 +724,7 @@ export function App() {
     songName: string,
   ) => {
     try {
+      isBuilderTestRef.current = false;
       setIsLoadingBeatmap(true);
       setBeatmapProgress(0);
       setCurrentSongName(songName);
@@ -785,8 +803,98 @@ export function App() {
     }
   }, [clearAudioEndedListener, createGameEngine, ghostKeyEnabled, missDipEnabled, musicVolume, sfxVolume, startUIUpdates, stopUIUpdates]);
 
+  const handleTestBuiltMap = useCallback(async (mapData: BuiltMapData) => {
+    try {
+      isBuilderTestRef.current = true;
+      setBuilderTestMap(mapData);
+      setEditingBuiltMap(mapData);
+      setIsLoadingBeatmap(true);
+      setBeatmapProgress(0);
+      setCurrentSongName(`${mapData.songName} (Test)`);
+      currentSongMetaRef.current = { songId: mapData.id, songName: mapData.songName };
+      setHealth(1);
+      healthRef.current = 1;
+      lastPlayerInputAtRef.current = performance.now();
+      setGameOutcome('win');
+      gameOutcomeRef.current = 'win';
+      failTriggeredRef.current = false;
+      setIsPaused(false);
+      setAppState('loading');
+
+      if (!audioEngineRef.current) {
+        audioEngineRef.current = new AudioEngine({ audioOffset: 0, volume: musicVolume });
+      }
+      const audioEngine = audioEngineRef.current;
+      audioEngine.setVolume(musicVolume);
+
+      await audioEngine.load(mapData.audioFile);
+      setBeatmapProgress(100);
+
+      const audioBuffer = audioEngine.getAudioBuffer();
+      if (!audioBuffer) throw new Error('Failed to load audio buffer');
+
+      const beatmap = {
+        notes: mapData.notes,
+        bpm: 120,
+        duration: audioBuffer.duration,
+        difficulty: 'hard' as const,
+        laneCount: 4,
+      };
+
+      currentSongRef.current = {
+        file: mapData.audioFile,
+        difficulty: 'hard',
+        beatmap,
+        songId: mapData.id,
+        songName: mapData.songName,
+      };
+
+      gameEngineRef.current?.dispose();
+
+      const gameEngine = createGameEngine(audioEngine);
+      if (!gameEngine) throw new Error('Canvas not available');
+      gameEngineRef.current = gameEngine;
+      gameEngine.setMusicVolume(musicVolume);
+      gameEngine.setSfxVolume(sfxVolume);
+      gameEngine.setMissDipEnabled(missDipEnabled);
+      gameEngine.setGhostKeyEnabled(ghostKeyEnabled);
+
+      gameEngine.loadBeatmap(mapData.notes);
+
+      setScore({ ...INITIAL_SCORE });
+      setProgress(0);
+      setLastJudgment(null);
+      setHealth(1);
+      healthRef.current = 1;
+      setGameOutcome('win');
+      gameOutcomeRef.current = 'win';
+      failTriggeredRef.current = false;
+
+      await audioEngine.play();
+      gameEngine.start();
+      clearAudioEndedListener();
+      audioEndedUnsubscribeRef.current = audioEngine.on(AudioEngineEvent.ENDED, () => {
+        if (gameEngineRef.current && gameEngineRef.current.getState() === GameState.PLAYING) {
+          stopUIUpdates();
+          gameEngineRef.current.endGame();
+        }
+      });
+      startUIUpdates(audioEngine);
+      setAppState('playing');
+
+      setTimeout(() => gameEngine.resize(), 0);
+    } catch (err) {
+      console.error('Failed to test built map:', err);
+      alert(`Error: ${(err as Error).message}`);
+      isBuilderTestRef.current = false;
+      setAppState('builder');
+    } finally {
+      setIsLoadingBeatmap(false);
+    }
+  }, [clearAudioEndedListener, createGameEngine, ghostKeyEnabled, missDipEnabled, musicVolume, sfxVolume, startUIUpdates, stopUIUpdates]);
+
   // ── Render ─────────────────────────────────────────────────────────────
-  const isPlaying = appState === 'playing' || appState === 'game-over';
+  const isPlaying = appState === 'playing' || appState === 'game-over' || appState === 'builder-test-complete';
 
   return (
     <div className="app">
@@ -829,6 +937,7 @@ export function App() {
           onStartGame={handleStartGame}
           onStartBuiltMap={handleStartBuiltMap}
           onEditBuiltMap={handleEditBuiltMap}
+          menuLightMode={menuLightMode}
           isLoading={isLoadingBeatmap}
           bestRecords={songBestRecords}
           builtSongIds={builtSongIds}
@@ -865,6 +974,8 @@ export function App() {
           onGhostKeyEnabledChange={handleGhostKeyEnabledChange}
           healthBarColor={healthBarColor}
           onHealthBarColorChange={handleHealthBarColorChange}
+          menuLightMode={menuLightMode}
+          onMenuLightModeChange={handleMenuLightModeChange}
           onClose={handleCloseSettings}
         />
       )}
@@ -873,8 +984,45 @@ export function App() {
         <MapBuilder
           onClose={handleCloseBuilder}
           onFinish={handleFinishBuiltMap}
+          onTest={handleTestBuiltMap}
           editingMap={editingBuiltMap}
         />
+      )}
+
+      {appState === 'builder-test-complete' && (
+        <div className="builder-test-modal-backdrop">
+          <div className="builder-test-modal">
+            <h3>Test complete</h3>
+            <p>Return to editing?</p>
+            <div className="builder-draft-actions" style={{ justifyContent: 'center' }}>
+              <button
+                className="builder-btn-sm builder-btn-primary"
+                onClick={() => {
+                  isBuilderTestRef.current = false;
+                  if (builderTestMap) {
+                    setEditingBuiltMap(builderTestMap);
+                    setAppState('builder');
+                  } else {
+                    setAppState('menu');
+                  }
+                }}
+              >
+                Yes, Return
+              </button>
+              <button
+                className="builder-btn-sm builder-btn-danger"
+                onClick={() => {
+                  isBuilderTestRef.current = false;
+                  setBuilderTestMap(null);
+                  setEditingBuiltMap(null);
+                  setAppState('menu');
+                }}
+              >
+                No, Menu
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

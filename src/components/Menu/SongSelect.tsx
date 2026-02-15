@@ -134,6 +134,7 @@ interface SongSelectProps {
   onStartGame: (file: File, difficulty: Difficulty, songId: string, songName: string) => void;
   onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string) => void;
   onEditBuiltMap?: (mapData: BuiltMapData) => void;
+  menuLightMode?: boolean;
   isLoading: boolean;
   bestRecords: Record<string, {
     songId: string;
@@ -181,7 +182,7 @@ const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
 };
 
 /* ── Component ────────────────────────────────────────────────────────── */
-export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap, onEditBuiltMap, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder }) => {
+export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuLightMode = false, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder }) => {
   const [activeTab, setActiveTab] = useState<SongTab>('builtin');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty | null>(null);
@@ -364,7 +365,7 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
 
   /* ── Render ────────────────────────────────────────────────────────── */
   return (
-    <div className="flex min-h-screen w-full flex-col bg-game-bg px-6 py-6 md:px-10 lg:px-16">
+    <div className={`menu-root ${menuLightMode ? 'menu-root--light' : ''} flex min-h-screen w-full flex-col bg-game-bg px-6 py-6 md:px-10 lg:px-16`}>
 
       {/* ── Top bar: site name + tabs + settings ── */}
       <nav className="mb-10 flex flex-wrap items-center gap-4">
