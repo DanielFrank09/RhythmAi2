@@ -891,20 +891,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
             />
           </label>
 
-          <label className="builder-toolbar-label">
-            Snap
-            <select
-              className="builder-toolbar-select"
-              value={snapDivIdx}
-              onChange={(e) => setSnapDivIdx(Number(e.target.value))}
-            >
-              {SNAP_DIVISIONS.map((div, i) => (
-                <option key={div} value={i}>
-                  {div === 0 ? 'Off' : `1/${div}`}
-                </option>
-              ))}
-            </select>
-          </label>
+          
 
           <label className="builder-toolbar-label">
             Zoom
@@ -966,6 +953,20 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
           >
             ⎙ Paste
           </button>
+          <label className="builder-toolbar-label">
+            Snap
+            <select
+              className="builder-toolbar-select"
+              value={snapDivIdx}
+              onChange={(e) => setSnapDivIdx(Number(e.target.value))}
+            >
+              {SNAP_DIVISIONS.map((div, i) => (
+                <option key={div} value={i}>
+                  {div === 0 ? 'Off' : `1/${div}`}
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             className={`builder-toolbar-btn ${holdMode ? 'builder-toolbar-btn--active' : ''}`}
             onClick={() => setHoldMode(!holdMode)}
