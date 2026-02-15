@@ -683,6 +683,11 @@ export function App() {
     setAppState('builder');
   }, []);
 
+  const handleEditBuiltMap = useCallback((mapData: BuiltMapData) => {
+    setEditingBuiltMap(mapData);
+    setAppState('builder');
+  }, []);
+
   const handleCloseBuilder = useCallback(() => {
     setEditingBuiltMap(null);
     setAppState('menu');
@@ -823,6 +828,7 @@ export function App() {
         <SongSelect
           onStartGame={handleStartGame}
           onStartBuiltMap={handleStartBuiltMap}
+          onEditBuiltMap={handleEditBuiltMap}
           isLoading={isLoadingBeatmap}
           bestRecords={songBestRecords}
           builtSongIds={builtSongIds}

@@ -175,7 +175,10 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
   const rafIdRef = useRef<number | null>(null);
 
   /* ── Notes ── */
-  const [notes, setNotes] = useState<BeatmapNote[]>(editingMap?.notes ?? []);
+  const [noteHistory, setNoteHistory] = useState<{ stack: BeatmapNote[][]; index: number }>(() => ({
+    stack: [editingMap?.notes ?? []],
+    index: 0,
+  }));
   const [selectedNoteIdx, setSelectedNoteIdx] = useState<number | null>(null);
 
   /* ── Map id ── */
@@ -190,11 +193,24 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
   const [bpm, setBpm] = useState(120);
   const [holdMode, setHoldMode] = useState(false);
   const [holdDuration, setHoldDuration] = useState(0.5);
+  const [songMixRate, setSongMixRate] = useState(1);
+  const [isTesting, setIsTesting] = useState(false);
+  const [showTestCompleteModal, setShowTestCompleteModal] = useState(false);
+  const [copiedNotes, setCopiedNotes] = useState<BeatmapNote[]>([]);
+  const [holdDrag, setHoldDrag] = useState<{ noteIndex: number; startClientX: number; initialHold: number } | null>(null);
 
   const timelineRef = useRef<HTMLDivElement>(null);
   const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
+  const notesRef = useRef<BeatmapNote[]>([]);
+  const isTestingRef = useRef(false);
+  const playbackRateRef = useRef(1);
 
   /* ── Derived ── */
+  const notes = useMemo(() => noteHistory.stack[noteHistory.index] ?? [], [noteHistory]);
+  const canUndo = noteHistory.index > 0;
+  const canRedo = noteHistory.index < noteHistory.stack.length - 1;
+  const canCopy = selectedNoteIdx !== null && selectedNoteIdx >= 0 && selectedNoteIdx < notes.length;
+  const canPaste = copiedNotes.length > 0;
   const totalWidth = useMemo(() => duration * pxPerSec, [duration, pxPerSec]);
   const snapInterval = useMemo(() => 60 / bpm / SNAP_DIVISIONS[snapDivIdx], [bpm, snapDivIdx]);
 
@@ -202,6 +218,75 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
     (t: number) => Math.round(t / snapInterval) * snapInterval,
     [snapInterval]
   );
+
+  const getHoldType = useCallback((len: number): 'short' | 'medium' | 'long' => {
+    if (len <= 0.3) return 'short';
+    if (len <= 0.8) return 'medium';
+    return 'long';
+  }, []);
+
+  const replaceAllNotes = useCallback((nextNotes: BeatmapNote[]) => {
+    setNoteHistory({ stack: [[...nextNotes].sort((a, b) => a.time - b.time)], index: 0 });
+    setSelectedNoteIdx(null);
+  }, []);
+
+  const pushHistorySnapshot = useCallback((nextNotes: BeatmapNote[]) => {
+    const sorted = [...nextNotes].sort((a, b) => a.time - b.time);
+    setNoteHistory((prev) => {
+      const current = prev.stack[prev.index] ?? [];
+      if (JSON.stringify(current) === JSON.stringify(sorted)) {
+        return prev;
+      }
+      const truncated = prev.stack.slice(0, prev.index + 1);
+      const nextStack = [...truncated, sorted];
+      return { stack: nextStack, index: nextStack.length - 1 };
+    });
+  }, []);
+
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
+
+  const handleCopyNotes = useCallback(() => {
+    if (!canCopy || selectedNoteIdx === null) return;
+    const selected = notes[selectedNoteIdx];
+    if (!selected) return;
+    setCopiedNotes([{ ...selected }]);
+  }, [canCopy, notes, selectedNoteIdx]);
+
+  const handlePasteNotes = useCallback(() => {
+    if (!copiedNotes.length) return;
+    const minTime = Math.min(...copiedNotes.map((n) => n.time));
+    const targetTime = snapTime(playbackTime);
+    const pasted = copiedNotes.map((n) => {
+      const shifted = targetTime + (n.time - minTime);
+      const time = Math.max(0, Math.min(duration, snapTime(shifted)));
+      return {
+        ...n,
+        time,
+      };
+    });
+    pushHistorySnapshot([...notes, ...pasted]);
+    setSelectedNoteIdx(null);
+  }, [copiedNotes, snapTime, playbackTime, duration, pushHistorySnapshot, notes]);
+
+  const handleUndo = useCallback(() => {
+    setNoteHistory((prev) => (prev.index > 0 ? { ...prev, index: prev.index - 1 } : prev));
+    setSelectedNoteIdx(null);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setNoteHistory((prev) => (
+      prev.index < prev.stack.length - 1 ? { ...prev, index: prev.index + 1 } : prev
+    ));
+    setSelectedNoteIdx(null);
+  }, []);
+
+  useEffect(() => {
+    if (selectedNoteIdx !== null && selectedNoteIdx >= notes.length) {
+      setSelectedNoteIdx(null);
+    }
+  }, [notes.length, selectedNoteIdx]);
 
   /* ── Load drafts ── */
   useEffect(() => {
@@ -254,9 +339,16 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
   const tickPlayback = useCallback(() => {
     if (!audioCtxRef.current) return;
     const elapsed = audioCtxRef.current.currentTime - playStartCtxTimeRef.current;
-    const t = playStartOffsetRef.current + elapsed;
+    const t = playStartOffsetRef.current + elapsed * playbackRateRef.current;
     if (t >= duration) {
+      const finishedTesting = isTestingRef.current;
       stopPlayback();
+      setPlaybackTime(duration);
+      if (finishedTesting) {
+        isTestingRef.current = false;
+        setIsTesting(false);
+        setShowTestCompleteModal(true);
+      }
       return;
     }
     setPlaybackTime(t);
@@ -265,7 +357,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
   }, [duration]);
 
   const startPlayback = useCallback(
-    (fromTime?: number) => {
+    (fromTime?: number, testing = false) => {
       if (!audioBuffer || !audioCtxRef.current) return;
       stopPlayback();
 
@@ -279,19 +371,23 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
 
       const src = ctx.createBufferSource();
       src.buffer = audioBuffer;
+      src.playbackRate.value = songMixRate;
       src.connect(gain);
       sourceNodeRef.current = src;
 
       const offset = fromTime ?? playbackTime;
       playStartOffsetRef.current = offset;
       playStartCtxTimeRef.current = ctx.currentTime;
+      playbackRateRef.current = songMixRate;
+      isTestingRef.current = testing;
+      setIsTesting(testing);
       src.start(0, offset);
 
       setIsPlaying(true);
       rafIdRef.current = requestAnimationFrame(tickPlayback);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [audioBuffer, playbackTime, tickPlayback]
+    [audioBuffer, playbackTime, tickPlayback, songMixRate]
   );
 
   const stopPlayback = useCallback(() => {
@@ -316,6 +412,8 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
     }
     sourceNodeRef.current = null;
     gainNodeRef.current = null;
+    isTestingRef.current = false;
+    setIsTesting(false);
     setIsPlaying(false);
   }, []);
 
@@ -344,15 +442,88 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
       }
       if (e.code === 'Delete' || e.code === 'Backspace') {
         if (selectedNoteIdx !== null) {
-          setNotes((prev) => prev.filter((_, i) => i !== selectedNoteIdx));
+          pushHistorySnapshot(notes.filter((_, i) => i !== selectedNoteIdx));
           setSelectedNoteIdx(null);
         }
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      }
+
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey))
+      ) {
+        e.preventDefault();
+        handleRedo();
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyC') {
+        e.preventDefault();
+        handleCopyNotes();
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') {
+        e.preventDefault();
+        handlePasteNotes();
       }
     };
 
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [phase, isPlaying, startPlayback, stopPlayback, selectedNoteIdx]);
+  }, [
+    phase,
+    isPlaying,
+    startPlayback,
+    stopPlayback,
+    selectedNoteIdx,
+    notes,
+    pushHistorySnapshot,
+    handleUndo,
+    handleRedo,
+    handleCopyNotes,
+    handlePasteNotes,
+  ]);
+
+  useEffect(() => {
+    if (!holdDrag) return;
+
+    const onMouseMove = (event: MouseEvent) => {
+      const current = notesRef.current;
+      const target = current[holdDrag.noteIndex];
+      if (!target || typeof target.holdDuration !== 'number') return;
+
+      const deltaSeconds = (event.clientX - holdDrag.startClientX) / pxPerSec;
+      const maxDuration = Math.max(0.1, duration - target.time);
+      const nextHold = Math.max(0.1, Math.min(maxDuration, holdDrag.initialHold + deltaSeconds));
+      if (Math.abs(nextHold - target.holdDuration) < 0.005) return;
+
+      const nextNotes = current.map((note, index) =>
+        index === holdDrag.noteIndex
+          ? {
+            ...note,
+            holdDuration: nextHold,
+            holdType: getHoldType(nextHold),
+          }
+          : note
+      );
+
+      pushHistorySnapshot(nextNotes);
+    };
+
+    const onMouseUp = () => {
+      setHoldDrag(null);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [holdDrag, pxPerSec, duration, pushHistorySnapshot, getHoldType]);
 
   /* ── Auto-scroll during playback ── */
   useEffect(() => {
@@ -372,7 +543,8 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
       const x = e.clientX - rect.left + scrollLeft;
       const y = e.clientY - rect.top;
 
-      const laneHeight = 240 / LANE_COUNT;
+      const laneAreaHeight = e.currentTarget.clientHeight || 240;
+      const laneHeight = laneAreaHeight / LANE_COUNT;
       const lane = Math.min(LANE_COUNT - 1, Math.max(0, Math.floor(y / laneHeight)));
       const rawTime = x / pxPerSec;
       const time = snapTime(rawTime);
@@ -393,14 +565,30 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
       const newNote: BeatmapNote = { time, lane };
       if (holdMode) {
         newNote.holdDuration = holdDuration;
-        newNote.holdType = holdDuration <= 0.3 ? 'short' : holdDuration <= 0.8 ? 'medium' : 'long';
+        newNote.holdType = getHoldType(holdDuration);
       }
 
-      setNotes((prev) => [...prev, newNote].sort((a, b) => a.time - b.time));
+      pushHistorySnapshot([...notes, newNote]);
       setSelectedNoteIdx(null);
     },
-    [scrollLeft, pxPerSec, snapTime, duration, notes, holdMode, holdDuration]
+    [
+      scrollLeft,
+      pxPerSec,
+      snapTime,
+      duration,
+      notes,
+      holdMode,
+      holdDuration,
+      getHoldType,
+      pushHistorySnapshot,
+    ]
   );
+
+  const handleTest = useCallback(() => {
+    setPlaybackTime(0);
+    setShowTestCompleteModal(false);
+    startPlayback(0, true);
+  }, [startPlayback]);
 
   /* ── Right-click to delete note ── */
   const handleTimelineContextMenu = useCallback(
@@ -410,7 +598,8 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
       const x = e.clientX - rect.left + scrollLeft;
       const y = e.clientY - rect.top;
 
-      const laneHeight = 240 / LANE_COUNT;
+      const laneAreaHeight = e.currentTarget.clientHeight || 240;
+      const laneHeight = laneAreaHeight / LANE_COUNT;
       const lane = Math.min(LANE_COUNT - 1, Math.max(0, Math.floor(y / laneHeight)));
       const rawTime = x / pxPerSec;
 
@@ -420,11 +609,11 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
       );
 
       if (idx >= 0) {
-        setNotes((prev) => prev.filter((_, i) => i !== idx));
+        pushHistorySnapshot(notes.filter((_, i) => i !== idx));
         if (selectedNoteIdx === idx) setSelectedNoteIdx(null);
       }
     },
-    [scrollLeft, pxPerSec, notes, selectedNoteIdx]
+    [scrollLeft, pxPerSec, notes, selectedNoteIdx, pushHistorySnapshot]
   );
 
   /* ── Click on timeline to seek ── */
@@ -499,10 +688,10 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
     mapIdRef.current = draft.id;
     setAudioFile(draft.audioFile);
     setSongName(draft.songName);
-    setNotes(draft.notes);
+    replaceAllNotes(draft.notes);
     setDuration(draft.duration);
     setPhase('editor');
-  }, []);
+  }, [replaceAllNotes]);
 
   /* ── Delete a draft ── */
   const handleDeleteDraft = useCallback(async (id: string) => {
@@ -519,12 +708,11 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
       return;
     }
     mapIdRef.current = `built-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-    setNotes([]);
-    setSelectedNoteIdx(null);
+    replaceAllNotes([]);
     setPlaybackTime(0);
     setScrollLeft(0);
     setAudioFile(file);
-  }, []);
+  }, [replaceAllNotes]);
 
   /* ── Sorted notes for render ── */
   const sortedNotes = useMemo(() => [...notes].sort((a, b) => a.time - b.time), [notes]);
@@ -666,9 +854,55 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
               onChange={(e) => setPxPerSec(Number(e.target.value))}
             />
           </label>
+
+          <label className="builder-toolbar-label">
+            Song Mix
+            <input
+              type="range"
+              className="builder-toolbar-range"
+              min={0.5}
+              max={1.5}
+              step={0.05}
+              value={songMixRate}
+              onChange={(e) => setSongMixRate(Number(e.target.value))}
+            />
+            <span>{songMixRate.toFixed(2)}x</span>
+          </label>
         </div>
 
         <div className="builder-toolbar-group">
+          <button
+            className="builder-toolbar-btn"
+            onClick={handleUndo}
+            disabled={!canUndo}
+            title="Undo (Ctrl/Cmd+Z)"
+          >
+            ↶ Undo
+          </button>
+          <button
+            className="builder-toolbar-btn"
+            onClick={handleRedo}
+            disabled={!canRedo}
+            title="Redo (Ctrl/Cmd+Y)"
+          >
+            ↷ Redo
+          </button>
+          <button
+            className="builder-toolbar-btn"
+            onClick={handleCopyNotes}
+            disabled={!canCopy}
+            title="Copy selected note (Ctrl/Cmd+C)"
+          >
+            ⎘ Copy
+          </button>
+          <button
+            className="builder-toolbar-btn"
+            onClick={handlePasteNotes}
+            disabled={!canPaste}
+            title="Paste notes at current time (Ctrl/Cmd+V)"
+          >
+            ⎙ Paste
+          </button>
           <button
             className={`builder-toolbar-btn ${holdMode ? 'builder-toolbar-btn--active' : ''}`}
             onClick={() => setHoldMode(!holdMode)}
@@ -697,11 +931,23 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
           <button
             className="builder-toolbar-btn"
             onClick={() => {
-              if (isPlaying) stopPlayback();
+              if (isPlaying) {
+                stopPlayback();
+                setShowTestCompleteModal(false);
+              }
               else startPlayback();
             }}
           >
             {isPlaying ? '⏸ Pause' : '▶ Play'}
+          </button>
+
+          <button
+            className="builder-toolbar-btn"
+            onClick={handleTest}
+            disabled={notes.length === 0 || isTesting}
+            title="Run full chart test from start"
+          >
+            🧪 Test
           </button>
 
           <span className="builder-time-display">
@@ -761,18 +1007,27 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
                 key={i}
                 className="builder-lane-bg"
                 style={{
-                  top: `${(i * 240) / LANE_COUNT}px`,
-                  height: `${240 / LANE_COUNT}px`,
+                  top: `${(i * (timelineRef.current?.clientHeight ?? 240)) / LANE_COUNT}px`,
+                  height: `${(timelineRef.current?.clientHeight ?? 240) / LANE_COUNT}px`,
                   backgroundColor: i % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.05)',
                 }}
+              />
+            ))}
+
+            {Array.from({ length: LANE_COUNT - 1 }).map((_, i) => (
+              <div
+                key={`lane-divider-${i}`}
+                className="builder-lane-divider"
+                style={{ top: `${((i + 1) * (timelineRef.current?.clientHeight ?? 240)) / LANE_COUNT}px` }}
               />
             ))}
 
             {/* Notes */}
             {sortedNotes.map((note, idx) => {
               const x = note.time * pxPerSec;
-              const y = (note.lane * 240) / LANE_COUNT;
-              const laneH = 240 / LANE_COUNT;
+              const timelineHeight = timelineRef.current?.clientHeight ?? 240;
+              const y = (note.lane * timelineHeight) / LANE_COUNT;
+              const laneH = timelineHeight / LANE_COUNT;
               const holdW = note.holdDuration ? note.holdDuration * pxPerSec : 0;
               const isSelected = idx === selectedNoteIdx;
 
@@ -795,7 +1050,22 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
                         backgroundColor: LANE_COLORS[note.lane] + '55',
                         borderColor: LANE_COLORS[note.lane],
                       }}
-                    />
+                    >
+                      <div
+                        className="builder-note-hold-handle"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSelectedNoteIdx(idx);
+                          setHoldDrag({
+                            noteIndex: idx,
+                            startClientX: e.clientX,
+                            initialHold: note.holdDuration ?? holdDuration,
+                          });
+                        }}
+                        title="Drag to stretch hold note"
+                      />
+                    </div>
                   )}
                   {/* Note head */}
                   <div
@@ -835,6 +1105,10 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
         <span>·</span>
         <span>Space: play/pause</span>
         <span>·</span>
+        <span>Ctrl/Cmd+Z: undo</span>
+        <span>·</span>
+        <span>Ctrl/Cmd+Y: redo</span>
+        <span>·</span>
         <span>Ctrl+Scroll: zoom</span>
         <span>·</span>
         <span>Scroll: pan</span>
@@ -848,7 +1122,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
             <button
               className="builder-btn-sm builder-btn-danger ml-2"
               onClick={() => {
-                setNotes((prev) => prev.filter((_, i) => i !== selectedNoteIdx));
+                pushHistorySnapshot(notes.filter((_, i) => i !== selectedNoteIdx));
                 setSelectedNoteIdx(null);
               }}
             >
@@ -857,6 +1131,21 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, editingMap
           </>
         )}
       </div>
+
+      {showTestCompleteModal && (
+        <div className="builder-test-modal-backdrop">
+          <div className="builder-test-modal">
+            <h3>Test complete</h3>
+            <p>Return to edit?</p>
+            <button
+              className="builder-toolbar-btn builder-btn-primary"
+              onClick={() => setShowTestCompleteModal(false)}
+            >
+              Return to Edit
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 });

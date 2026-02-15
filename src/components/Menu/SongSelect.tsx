@@ -133,6 +133,7 @@ const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
 interface SongSelectProps {
   onStartGame: (file: File, difficulty: Difficulty, songId: string, songName: string) => void;
   onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string) => void;
+  onEditBuiltMap?: (mapData: BuiltMapData) => void;
   isLoading: boolean;
   bestRecords: Record<string, {
     songId: string;
@@ -180,7 +181,7 @@ const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
 };
 
 /* ── Component ────────────────────────────────────────────────────────── */
-export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder }) => {
+export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap, onEditBuiltMap, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder }) => {
   const [activeTab, setActiveTab] = useState<SongTab>('builtin');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty | null>(null);
@@ -223,6 +224,12 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
   const builtNotesLookup = useMemo<Map<string, BeatmapNote[]>>(() => {
     const map = new Map<string, BeatmapNote[]>();
     builtMaps.forEach((m) => map.set(m.id, m.notes));
+    return map;
+  }, [builtMaps]);
+
+  const builtMapLookup = useMemo<Map<string, BuiltMapData>>(() => {
+    const map = new Map<string, BuiltMapData>();
+    builtMaps.forEach((m) => map.set(m.id, m));
     return map;
   }, [builtMaps]);
 
@@ -464,6 +471,7 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
                 const hardestCleared = getHardestClearedDifficulty(record?.byDifficulty);
                 const isPersonal = song.source === 'personal';
                 const isBuilt = builtSongIds?.has(song.id) ?? false;
+                const builtMap = builtMapLookup.get(song.id);
 
                 return (
                   <div key={song.id} className="relative max-w-[320px] w-full">
@@ -511,6 +519,19 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, onStartBuiltMap,
                         >
                           Rename
                         </button>
+                        {isBuilt && builtMap && onEditBuiltMap && (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onEditBuiltMap(builtMap);
+                            }}
+                            className="rounded-md border border-blue-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-blue-200 transition hover:border-blue-400 hover:text-blue-100"
+                            aria-label={`Edit ${song.name}`}
+                          >
+                            Edit
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={(event) => {
