@@ -220,7 +220,7 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
             </div>
 
             <div className="settings__audio-row">
-              <div className="settings__audio-label">` Retry</div>
+              <div className="settings__audio-label">Backtick Reset</div>
               <label className="settings__audio-toggle-label">
                 <input
                   className="settings__audio-checkbox"
