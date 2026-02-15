@@ -332,6 +332,8 @@ export function App() {
       setAppState(isBuilderTest ? 'builder-test-complete' : 'game-over');
       if (isBuilderTest) {
         audioEngineRef.current?.stop();
+        audioEngineRef.current?.dispose();
+        audioEngineRef.current = null;
       }
     });
   }, [applyHealthDelta]);
