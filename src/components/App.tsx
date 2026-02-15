@@ -330,6 +330,9 @@ export function App() {
       }
       setIsPaused(false);
       setAppState(isBuilderTest ? 'builder-test-complete' : 'game-over');
+      if (isBuilderTest) {
+        audioEngineRef.current?.stop();
+      }
     });
   }, [applyHealthDelta]);
 
@@ -999,10 +1002,16 @@ export function App() {
                 className="builder-btn-sm builder-btn-primary"
                 onClick={() => {
                   isBuilderTestRef.current = false;
+                  clearAudioEndedListener();
+                  stopUIUpdates();
+                  audioEngineRef.current?.stop();
+                  gameEngineRef.current?.dispose();
+                  gameEngineRef.current = null;
                   if (builderTestMap) {
                     setEditingBuiltMap(builderTestMap);
                     setAppState('builder');
                   } else {
+                    setEditingBuiltMap(null);
                     setAppState('menu');
                   }
                 }}
@@ -1013,6 +1022,11 @@ export function App() {
                 className="builder-btn-sm builder-btn-danger"
                 onClick={() => {
                   isBuilderTestRef.current = false;
+                  clearAudioEndedListener();
+                  stopUIUpdates();
+                  audioEngineRef.current?.stop();
+                  gameEngineRef.current?.dispose();
+                  gameEngineRef.current = null;
                   setBuilderTestMap(null);
                   setEditingBuiltMap(null);
                   setAppState('menu');
