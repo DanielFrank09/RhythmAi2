@@ -73,7 +73,7 @@ const LANE_COUNT = 4;
 const LANE_LABELS = ['D', 'F', 'J', 'K'];
 const LANE_COLORS = ['#ef4444', '#22c55e', '#3b82f6', '#eab308'];
 const PIXELS_PER_SECOND = 120;
-const SNAP_DIVISIONS = [1, 2, 4, 8, 16]; // beat divisions
+const SNAP_DIVISIONS = [0, 1, 2, 4, 8, 16]; // 0 === Off, then beat divisions
 const MIN_ZOOM = 40;
 const MAX_ZOOM = 400;
 
@@ -191,7 +191,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   /* ── Editor viewport ── */
   const [scrollLeft, setScrollLeft] = useState(0);
   const [pxPerSec, setPxPerSec] = useState(PIXELS_PER_SECOND);
-  const [snapDivIdx, setSnapDivIdx] = useState(2); // default 1/4 beat
+  const [snapDivIdx, setSnapDivIdx] = useState(3); // default 1/4 beat (index 3 in new array)
   const [bpm, setBpm] = useState(120);
   const [holdMode, setHoldMode] = useState(false);
   const [holdDuration, setHoldDuration] = useState(0.5);
@@ -213,10 +213,17 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   const canCopy = selectedNoteIdx !== null && selectedNoteIdx >= 0 && selectedNoteIdx < notes.length;
   const canPaste = copiedNotes.length > 0;
   const totalWidth = useMemo(() => duration * pxPerSec, [duration, pxPerSec]);
-  const snapInterval = useMemo(() => 60 / bpm / SNAP_DIVISIONS[snapDivIdx], [bpm, snapDivIdx]);
+  const snapInterval = useMemo(() => {
+    const div = SNAP_DIVISIONS[snapDivIdx];
+    if (!div) return 0; // 0 means snapping is off
+    return 60 / bpm / div;
+  }, [bpm, snapDivIdx]);
 
   const snapTime = useCallback(
-    (t: number) => Math.round(t / snapInterval) * snapInterval,
+    (t: number) => {
+      if (!snapInterval) return t; // no snapping
+      return Math.round(t / snapInterval) * snapInterval;
+    },
     [snapInterval]
   );
 
@@ -893,7 +900,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
             >
               {SNAP_DIVISIONS.map((div, i) => (
                 <option key={div} value={i}>
-                  1/{div}
+                  {div === 0 ? 'Off' : `1/${div}`}
                 </option>
               ))}
             </select>
@@ -1228,12 +1235,12 @@ function renderGridLines(
   scrollLeft: number,
   viewWidth: number,
 ): React.ReactNode[] {
-  const interval = 60 / bpm / snapDiv;
+  const beatInterval = 60 / bpm;
+  const interval = snapDiv === 0 ? beatInterval : 60 / bpm / snapDiv;
   const startTime = Math.max(0, Math.floor((scrollLeft / pxPerSec) / interval) * interval);
   const endTime = Math.min(duration, (scrollLeft + viewWidth) / pxPerSec + interval);
 
   const lines: React.ReactNode[] = [];
-  const beatInterval = 60 / bpm;
 
   for (let t = startTime; t <= endTime; t += interval) {
     const x = t * pxPerSec;
