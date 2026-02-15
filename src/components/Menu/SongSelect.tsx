@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, type DragEvent, type WheelEvent } from 'react';
+import { memo, useCallback, useMemo, useState, useEffect, type ChangeEvent, type DragEvent } from 'react';
 import type { Difficulty } from '../../beatmap/BeatmapGenerator';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
@@ -147,9 +147,6 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty | null>(null);
   const [personalSongs, setPersonalSongs] = useState<SongEntry[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
-  const songListRef = useRef<HTMLDivElement | null>(null);
-  const wheelTargetRef = useRef(0);
-  const wheelRafRef = useRef<number | null>(null);
 
   // Load personal songs from IndexedDB on mount
   useEffect(() => {
@@ -175,54 +172,6 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
 
   const selectedSong = useMemo(() => songs.find((s) => s.id === selectedSongId) ?? null, [songs, selectedSongId]);
   const canStart = Boolean(selectedSong && selectedDifficulty && (selectedSong.file || selectedSong.path));
-
-  const animateSongListScroll = useCallback(() => {
-    const el = songListRef.current;
-    if (!el) {
-      wheelRafRef.current = null;
-      return;
-    }
-
-    const current = el.scrollTop;
-    const target = wheelTargetRef.current;
-    const distance = target - current;
-
-    if (Math.abs(distance) < 0.5) {
-      el.scrollTop = target;
-      wheelRafRef.current = null;
-      return;
-    }
-
-    el.scrollTop = current + distance * 0.16;
-    wheelRafRef.current = requestAnimationFrame(animateSongListScroll);
-  }, []);
-
-  const handleSongListWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
-    const el = songListRef.current;
-    if (!el) return;
-
-    event.preventDefault();
-    const nextTarget = wheelTargetRef.current + event.deltaY * 0.9;
-    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-    wheelTargetRef.current = Math.max(0, Math.min(maxScroll, nextTarget));
-
-    if (wheelRafRef.current === null) {
-      wheelRafRef.current = requestAnimationFrame(animateSongListScroll);
-    }
-  }, [animateSongListScroll]);
-
-  useEffect(() => {
-    const el = songListRef.current;
-    if (el) {
-      wheelTargetRef.current = el.scrollTop;
-    }
-
-    return () => {
-      if (wheelRafRef.current !== null) {
-        cancelAnimationFrame(wheelRafRef.current);
-      }
-    };
-  }, [songs.length]);
 
   /* Handlers */
   const handleTabChange = useCallback((tab: SongTab) => {
@@ -371,12 +320,7 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
         <section className="flex-1" style={{ overflow: 'visible' }}>
           <h2 className="mb-5 text-lg font-semibold text-white">Songs</h2>
 
-          <div
-            ref={songListRef}
-            onWheel={handleSongListWheel}
-            className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-8"
-            style={{ maxHeight: '70vh' }}
-          >
+          <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-8" style={{ maxHeight: '70vh' }}>
             {songs.length === 0 && (
               <p className="text-sm text-gray-500">No songs in this tab yet.</p>
             )}
@@ -390,7 +334,7 @@ export const SongSelect = memo<SongSelectProps>(({ onStartGame, isLoading, bestR
                   key={song.id}
                   onClick={() => setSelectedSongId(song.id)}
                   className={`
-                    song-card
+                    song-card ${isSelected ? 'song-card--selected' : ''}
                     group relative rounded-xl border-2 bg-white px-5 py-5
                     text-left text-black shadow-sm
                     max-w-[320px] w-full
