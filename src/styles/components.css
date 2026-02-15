@@ -873,6 +873,10 @@
   font-weight: var(--font-weight-medium);
 }
 
+.wl { font-weight: 600; }
+.wl-win { color: #4ade80; /* green-400 */ margin-left: 6px; }
+.wl-loss { color: #fb7185; /* red-400 */ margin-left: 4px; }
+
 /* ─── Game Container ──────────────────────────────────────────────────────── */
 
 .game {

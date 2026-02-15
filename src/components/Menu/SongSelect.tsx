@@ -140,7 +140,7 @@ interface SongSelectProps {
   bestRecords: Record<string, {
     songId: string;
     songName: string;
-    byDifficulty: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number }>>;
+    byDifficulty: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number; wins?: number; losses?: number }>>;
   }>;
   builtSongIds?: Set<string>;
   onOpenSettings?: () => void;
@@ -723,6 +723,11 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                     {difficultyRecord && (
                       <span className="mt-1 block px-1 text-xs text-gray-300 font-medium">
                         Best: {difficultyRecord.bestScore.toLocaleString()} · {difficultyRecord.bestAccuracy.toFixed(2)}%
+                        <span style={{ marginLeft: 8 }} className="wl">
+                          <span className="wl-win">W:{difficultyRecord.wins ?? 0}</span>
+                          <span style={{ margin: '0 6px' }}>/</span>
+                          <span className="wl-loss">L:{difficultyRecord.losses ?? 0}</span>
+                        </span>
                       </span>
                     )}
                   </div>

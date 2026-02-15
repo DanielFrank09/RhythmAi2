@@ -40,6 +40,9 @@ interface SettingsProps {
   onHealthBarColorChange: (color: 'green' | 'red' | 'blue' | 'yellow' | 'white') => void;
   menuLightMode: boolean;
   onMenuLightModeChange: (enabled: boolean) => void;
+  // Backtick retry setting (enable/disable pressing ` to instantly retry)
+  backtickRetryEnabled: boolean;
+  onBacktickRetryChange: (enabled: boolean) => void;
   onClose: () => void;
 }
 
@@ -51,7 +54,7 @@ interface SettingsProps {
  * - 100 FPS: Balanced performance and precision (recommended)
  * - 144 FPS: Maximum precision for high-refresh displays
  */
-export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, perfectHitSound, onPerfectHitSoundChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, healthBarColor, onHealthBarColorChange, menuLightMode, onMenuLightModeChange, onClose }) => {
+export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, perfectHitSound, onPerfectHitSoundChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, healthBarColor, onHealthBarColorChange, menuLightMode, onMenuLightModeChange, backtickRetryEnabled, onBacktickRetryChange, onClose }) => {
   const [editingLane, setEditingLane] = useState<number | null>(null);
   
   const fpsOptions = [
@@ -214,6 +217,20 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
                 <span>{ghostKeyEnabled ? 'Enabled' : 'Disabled'}</span>
               </label>
               <div className="settings__audio-value">{ghostKeyEnabled ? 'On' : 'Off'}</div>
+            </div>
+
+            <div className="settings__audio-row">
+              <div className="settings__audio-label">` Retry</div>
+              <label className="settings__audio-toggle-label">
+                <input
+                  className="settings__audio-checkbox"
+                  type="checkbox"
+                  checked={backtickRetryEnabled}
+                  onChange={(e) => onBacktickRetryChange(e.target.checked)}
+                />
+                <span>{backtickRetryEnabled ? 'Enabled' : 'Disabled'}</span>
+              </label>
+              <div className="settings__audio-value">{backtickRetryEnabled ? 'On' : 'Off'}</div>
             </div>
 
             <div className="settings__audio-row">

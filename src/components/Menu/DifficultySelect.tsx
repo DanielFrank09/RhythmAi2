@@ -18,7 +18,7 @@ const DIFFICULTIES: DifficultyOption[] = [
 interface DifficultySelectProps {
   selected: Difficulty;
   onSelect: (difficulty: Difficulty) => void;
-  bestByDifficulty?: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number }>>;
+  bestByDifficulty?: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number; wins?: number; losses?: number }>>;
 }
 
 export const DifficultySelect = memo<DifficultySelectProps>(({ selected, onSelect, bestByDifficulty }) => {
@@ -38,6 +38,11 @@ export const DifficultySelect = memo<DifficultySelectProps>(({ selected, onSelec
             {bestByDifficulty?.[diff.value] && (
               <div className="difficulty-option__best">
                 Best: {bestByDifficulty[diff.value]!.bestScore.toLocaleString()} • {bestByDifficulty[diff.value]!.bestAccuracy.toFixed(2)}%
+                <span className="wl" style={{ marginLeft: 8 }}>
+                  <span className="wl-win">W:{bestByDifficulty[diff.value]!.wins ?? 0}</span>
+                  <span style={{ margin: '0 6px' }}>/</span>
+                  <span className="wl-loss">L:{bestByDifficulty[diff.value]!.losses ?? 0}</span>
+                </span>
               </div>
             )}
           </button>

@@ -26,7 +26,7 @@ const TRACK_END_FORCE_FINISH_DELAY_MS = 450;
 interface SongBestRecord {
   songId: string;
   songName: string;
-  byDifficulty: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number }>>;
+  byDifficulty: Partial<Record<Difficulty, { bestScore: number; bestAccuracy: number; wins?: number; losses?: number }>>;
 }
 
 interface LegacySongBestRecord {
@@ -52,7 +52,7 @@ function normalizeSongBestRecords(raw: unknown): Record<string, SongBestRecord> 
         const record = (entry.byDifficulty as Partial<Record<Difficulty, unknown>>)[difficulty];
         if (!record || typeof record !== 'object') continue;
 
-        const maybeRecord = record as { bestScore?: unknown; bestAccuracy?: unknown };
+        const maybeRecord = record as { bestScore?: unknown; bestAccuracy?: unknown; wins?: unknown; losses?: unknown };
         if (
           typeof maybeRecord.bestScore === 'number' &&
           Number.isFinite(maybeRecord.bestScore) &&
@@ -63,6 +63,8 @@ function normalizeSongBestRecords(raw: unknown): Record<string, SongBestRecord> 
           byDifficulty[difficulty] = {
             bestScore: maybeRecord.bestScore,
             bestAccuracy: maybeRecord.bestAccuracy,
+            wins: typeof maybeRecord.wins === 'number' && Number.isFinite(maybeRecord.wins) ? (maybeRecord.wins as number) : 0,
+            losses: typeof maybeRecord.losses === 'number' && Number.isFinite(maybeRecord.losses) ? (maybeRecord.losses as number) : 0,
           };
         }
       }
@@ -93,6 +95,8 @@ function normalizeSongBestRecords(raw: unknown): Record<string, SongBestRecord> 
           easy: {
             bestScore: entry.bestScore,
             bestAccuracy: entry.bestAccuracy,
+            wins: 0,
+            losses: 0,
           },
         },
       };
@@ -152,6 +156,10 @@ export function App() {
   });
   const [ghostKeyEnabled, setGhostKeyEnabled] = useState<boolean>(() => {
     const saved = localStorage.getItem('ghostKeyEnabled');
+    return saved ? JSON.parse(saved) : true;
+  });
+  const [backtickRetryEnabled, setBacktickRetryEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('backtickRetryEnabled');
     return saved ? JSON.parse(saved) : true;
   });
   const [healthBarColor, setHealthBarColor] = useState<HealthBarColor>(() => {
@@ -296,34 +304,41 @@ export function App() {
       scoreRef.current = copy;
       setScore(copy);
       const isBuilderTest = isBuilderTestRef.current;
-      const totalJudgedNotes = copy.judgments.perfect + copy.judgments.good + copy.judgments.miss;
-      const hasMeaningfulCompletion = totalJudgedNotes > 0 && copy.score > 0;
       const isLoss = gameOutcomeRef.current === 'lose';
       const meta = currentSongMetaRef.current;
       const activeDifficulty = currentSongRef.current?.difficulty;
-      if (!isBuilderTest && !isLoss && hasMeaningfulCompletion && meta && activeDifficulty) {
+      // Update best record and wins/losses for this song/difficulty (ignore builder tests)
+      if (!isBuilderTest && meta && activeDifficulty) {
         setSongBestRecords((prev) => {
           const existing = prev[meta.songId];
           const existingForDifficulty = existing?.byDifficulty?.[activeDifficulty];
+
           const isBetter =
             !existingForDifficulty ||
             copy.score > existingForDifficulty.bestScore ||
             (copy.score === existingForDifficulty.bestScore && copy.accuracy > existingForDifficulty.bestAccuracy);
 
-          if (!isBetter) return prev;
+          const prevWins = existingForDifficulty?.wins ?? 0;
+          const prevLosses = existingForDifficulty?.losses ?? 0;
+          const newWins = prevWins + (isLoss ? 0 : 1);
+          const newLosses = prevLosses + (isLoss ? 1 : 0);
+
+          const newByDifficulty = {
+            ...(existing?.byDifficulty ?? {}),
+            [activeDifficulty]: {
+              bestScore: isBetter ? copy.score : existingForDifficulty?.bestScore ?? copy.score,
+              bestAccuracy: isBetter ? copy.accuracy : existingForDifficulty?.bestAccuracy ?? copy.accuracy,
+              wins: newWins,
+              losses: newLosses,
+            },
+          };
 
           return {
             ...prev,
             [meta.songId]: {
               songId: meta.songId,
               songName: meta.songName,
-              byDifficulty: {
-                ...(existing?.byDifficulty ?? {}),
-                [activeDifficulty]: {
-                  bestScore: copy.score,
-                  bestAccuracy: copy.accuracy,
-                },
-              },
+              byDifficulty: newByDifficulty,
             },
           };
         });
@@ -556,6 +571,10 @@ export function App() {
     }
   }, [clearAudioEndedListener, createGameEngine, ghostKeyEnabled, missDipEnabled, musicVolume, sfxVolume, startUIUpdates, stopUIUpdates]);
 
+  // ── Main Menu ──────────────────────────────────────────────────────────
+
+  
+
   // ── Restart ────────────────────────────────────────────────────────────
   const handleRestart = useCallback(async () => {
     const current = currentSongRef.current;
@@ -685,6 +704,26 @@ export function App() {
     localStorage.setItem('ghostKeyEnabled', JSON.stringify(enabled));
     gameEngineRef.current?.setGhostKeyEnabled(enabled);
   }, []);
+
+  const handleBacktickRetryChange = useCallback((enabled: boolean) => {
+    setBacktickRetryEnabled(enabled);
+    localStorage.setItem('backtickRetryEnabled', JSON.stringify(enabled));
+  }, []);
+
+  // Backtick retry handler: press ` to instantly restart when playing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === '`') {
+        if (backtickRetryEnabled && appState === 'playing') {
+          e.preventDefault();
+          handleRestart();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [backtickRetryEnabled, appState, handleRestart]);
 
   const handleHealthBarColorChange = useCallback((color: HealthBarColor) => {
     setHealthBarColor(color);
@@ -978,6 +1017,8 @@ export function App() {
           onMissDipEnabledChange={handleMissDipEnabledChange}
           ghostKeyEnabled={ghostKeyEnabled}
           onGhostKeyEnabledChange={handleGhostKeyEnabledChange}
+          backtickRetryEnabled={backtickRetryEnabled}
+          onBacktickRetryChange={handleBacktickRetryChange}
           healthBarColor={healthBarColor}
           onHealthBarColorChange={handleHealthBarColorChange}
           menuLightMode={menuLightMode}

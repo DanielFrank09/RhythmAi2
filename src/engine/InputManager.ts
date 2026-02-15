@@ -125,11 +125,9 @@ export class InputManager {
     this.laneHeld[lane] = true;
     this.queue.push({
       lane,
-      // Use the browser's high-res event timestamp for accurate input timing.
-      // e.timeStamp is set by the browser when the OS registers the keypress,
-      // which is more accurate than performance.now() called inside the handler
-      // (especially during GC pauses or browser jank).
-      timestamp: e.timeStamp || performance.now(),
+      // Use performance.now() to ensure a consistent time origin
+      // across the game loop and input events.
+      timestamp: performance.now(),
       type: 'press',
     });
   }
@@ -143,7 +141,9 @@ export class InputManager {
     this.laneHeld[lane] = false;
     this.queue.push({
       lane,
-      timestamp: e.timeStamp || performance.now(),
+      // Use performance.now() to ensure a consistent time origin
+      // across the game loop and input events.
+      timestamp: performance.now(),
       type: 'release',
     });
   }
