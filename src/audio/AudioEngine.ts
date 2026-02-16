@@ -29,6 +29,7 @@ import {
 const DEFAULT_CONFIG: AudioEngineConfig = {
   audioOffset: 0,
   volume: 1,
+  playbackRate: 1,
 };
 
 export class AudioEngine extends EventEmitter<AudioEngineEventMap> {
@@ -59,6 +60,23 @@ export class AudioEngine extends EventEmitter<AudioEngineEventMap> {
   constructor(config: Partial<AudioEngineConfig> = {}) {
     super();
     this.config = { ...DEFAULT_CONFIG, ...config };
+  }
+
+  /** Get current playback rate multiplier (1.0 = normal) */
+  getPlaybackRate(): number {
+    return this.config.playbackRate ?? 1;
+  }
+
+  /** Set playback rate multiplier; applies to the active source if playing. */
+  setPlaybackRate(rate: number): void {
+    this.config.playbackRate = Math.max(0.01, rate);
+    if (this.sourceNode) {
+      try {
+        this.sourceNode.playbackRate.setValueAtTime(this.config.playbackRate, this.audioContext!.currentTime);
+      } catch (err) {
+        // ignore
+      }
+    }
   }
 
   // ── Public API ──────────────────────────────────────────────────────────
@@ -377,6 +395,12 @@ export class AudioEngine extends EventEmitter<AudioEngineEventMap> {
     const source = ctx.createBufferSource();
     source.buffer = this.track!.buffer;
     source.connect(this.gainNode!);
+    // Apply configured playback rate
+    try {
+      source.playbackRate.value = this.config.playbackRate ?? 1;
+    } catch (err) {
+      // Some environments may not allow setting immediately; ignore.
+    }
 
     // Handle natural end-of-track
     source.onended = () => {

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, type DragEvent } from 'react';
 import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
 import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuilder';
-import MultiplayerLobby from './MultiplayerLobby';
+// MultiplayerLobby temporarily unused — multiplayer tab shows "Under Development"
 import ShopModal from './ShopModal';
 import { AudioEngine } from '../../audio/AudioEngine';
 
@@ -135,7 +135,7 @@ const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
 
 /* ── Props ────────────────────────────────────────────────────────────── */
 interface SongSelectProps {
-  onStartGame: (file: File, difficulty: Difficulty, songId: string, songName: string) => void;
+  onStartGame: (file: File, difficulty: Difficulty, songId: string, songName: string, playbackRate?: number) => void;
   onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string) => void;
   onEditBuiltMap?: (mapData: BuiltMapData) => void;
   menuLightMode?: boolean;
@@ -199,6 +199,9 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const demoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [demoPlayingSongId, setDemoPlayingSongId] = useState<string | null>(null);
   const [showShop, setShowShop] = useState(false);
+  const [showMods, setShowMods] = useState(false);
+  const [modType, setModType] = useState<'none' | 'speed' | 'slow'>('none');
+  const [modValue, setModValue] = useState<number>(1);
 
   // Load personal songs from IndexedDB on mount
   useEffect(() => {
@@ -400,7 +403,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
     // Handle personal songs with File objects
     if (selectedSong.file) {
-      onStartGame(selectedSong.file, selectedDifficulty, selectedSong.id, selectedSong.name);
+      const rate = modType === 'none' ? 1 : modValue;
+      onStartGame(selectedSong.file, selectedDifficulty, selectedSong.id, selectedSong.name, rate);
       return;
     }
 
@@ -414,7 +418,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         }
         const blob = await response.blob();
         const file = new File([blob], selectedSong.path.split('/').pop() ?? 'song.mp3', { type: blob.type || 'audio/mpeg' });
-        onStartGame(file, selectedDifficulty, selectedSong.id, selectedSong.name);
+        const rate = modType === 'none' ? 1 : modValue;
+        onStartGame(file, selectedDifficulty, selectedSong.id, selectedSong.name, rate);
       } catch (error) {
         console.error('Error loading song:', error);
       }
@@ -516,9 +521,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             </button>
           );
         })}
-
-        <div className="ml-auto flex items-center gap-3">
-          {/* Upload (always visible) */}
           <label
             htmlFor="personal-upload"
             className="cursor-pointer rounded-md border border-gray-600 px-3 py-1.5 text-sm text-gray-300 transition hover:border-white hover:text-white"
@@ -560,7 +562,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               ⚙️ Settings
             </button>
           )}
-        </div>
       </nav>
 
       <div
@@ -588,8 +589,14 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               <p className="text-xl text-yellow-400 font-bold">Under Construction ⚠️</p>
             </div>
           ) : activeTab === 'multiplayer' ? (
-            <div className="flex items-center justify-center h-full min-h-[400px]">
-              <MultiplayerLobby onClose={() => setActiveTab('builtin')} />
+            <div className="flex items-center justify-center h-full min-h-[400px] flex-col gap-4">
+              <p className="text-xl text-yellow-400 font-bold">Under Development ⚠️</p>
+              <button
+                onClick={() => setActiveTab('builtin')}
+                style={{ background: 'transparent', border: '1px solid rgba(255, 255, 255, 0.06)', color: 'white', padding: '6px 8px', borderRadius: 6 }}
+              >
+                Close
+              </button>
             </div>
           ) : activeTab === 'yt-mp3' ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[400px] text-center">
@@ -714,7 +721,44 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         {/* ── RIGHT: Difficulty + Start (only show when song selected) ── */}
         {selectedSongId && (
           <aside className="w-72 shrink-0" style={{ zIndex: 1 }}>
-            <h2 className="mb-5 text-lg font-semibold text-white">Difficulty</h2>
+            <div className="flex items-center justify-between">
+              <h2 className="mb-5 text-lg font-semibold text-white">Difficulty</h2>
+              <div>
+                <button
+                  onClick={() => setShowMods((s) => !s)}
+                  className="rounded-md border border-indigo-500 bg-indigo-500/10 px-3 py-1 text-sm text-indigo-200 hover:bg-indigo-500/20"
+                >
+                  Mods
+                </button>
+              </div>
+            </div>
+            {showMods && (
+              <div className="mb-4 rounded-md border border-gray-600 bg-game-panel p-3">
+                <div className="mb-2 text-sm text-gray-300 font-semibold">Mods</div>
+                <div className="flex items-center gap-3 mb-2">
+                  <label className="text-sm text-gray-200">None</label>
+                  <input type="radio" name="mod" checked={modType === 'none'} onChange={() => { setModType('none'); setModValue(1); }} />
+                  <label className="text-sm text-gray-200">Speed Up</label>
+                  <input type="radio" name="mod" checked={modType === 'speed'} onChange={() => { setModType('speed'); setModValue(1.25); }} />
+                  <label className="text-sm text-gray-200">Slow Down</label>
+                  <input type="radio" name="mod" checked={modType === 'slow'} onChange={() => { setModType('slow'); setModValue(0.9); }} />
+                </div>
+                <div>
+                  {modType === 'speed' && (
+                    <div className="flex items-center gap-3">
+                      <input type="range" min={1.1} max={3} step={0.01} value={modValue} onChange={(e) => setModValue(Number(e.target.value))} />
+                      <div className="text-sm text-gray-300">{modValue.toFixed(2)}x</div>
+                    </div>
+                  )}
+                  {modType === 'slow' && (
+                    <div className="flex items-center gap-3">
+                      <input type="range" min={0.1} max={0.9} step={0.01} value={modValue} onChange={(e) => setModValue(Number(e.target.value))} />
+                      <div className="text-sm text-gray-300">{modValue.toFixed(2)}x</div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-col gap-3">
               {DIFFICULTIES.map((d) => {
