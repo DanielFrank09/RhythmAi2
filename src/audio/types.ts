@@ -49,6 +49,9 @@ export interface AudioEngineConfig {
 
   /** Target sample rate. Omit to use browser default (usually 44100 or 48000). */
   sampleRate?: number;
+
+  /** Playback rate multiplier (0.1x - 3x). Default 1. */
+  playbackRate?: number;
 }
 
 /** Read-only snapshot of the engine's timing state, used by the game loop. */
