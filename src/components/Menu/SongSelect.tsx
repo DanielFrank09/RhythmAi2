@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, ty
 import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
 import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuilder';
 import MultiplayerLobby from './MultiplayerLobby';
+import ShopModal from './ShopModal';
 import { AudioEngine } from '../../audio/AudioEngine';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
@@ -540,10 +541,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           >
             🛒 Shop
           </button>
-          {showShop && (
-            // eslint-disable-next-line @typescript-eslint/no-var-requires
-            (require('./selection/TopNavTabs'), null)
-          )}
+          {showShop && <ShopModal onClose={() => setShowShop(false)} />}
 
           {onOpenBuilder && (
             <button
