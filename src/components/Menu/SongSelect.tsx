@@ -197,6 +197,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const demoAudioEngineRef = useRef<AudioEngine | null>(null);
   const demoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [demoPlayingSongId, setDemoPlayingSongId] = useState<string | null>(null);
+  const [showShop, setShowShop] = useState(false);
 
   // Load personal songs from IndexedDB on mount
   useEffect(() => {
@@ -534,11 +535,15 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           </label>
 
           <button
-            onClick={() => alert('Shop coming soon')}
+            onClick={() => setShowShop(true)}
             className="rounded-md border border-yellow-500 bg-yellow-500/10 px-3 py-1.5 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 hover:text-yellow-200"
           >
             🛒 Shop
           </button>
+          {showShop && (
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            (require('./selection/TopNavTabs'), null)
+          )}
 
           {onOpenBuilder && (
             <button

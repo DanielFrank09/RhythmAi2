@@ -681,7 +681,20 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       isFinished: editingMap?.isFinished ?? false,
     };
     if (isPlaying) stopPlayback();
-    onTest(mapData);
+    // Persist the current map to the builder DB before testing so progress isn't lost.
+    (async () => {
+      try {
+        await saveBuilderMap(mapData);
+        setDrafts((prev) => {
+          const exists = prev.some((p) => p.id === mapData.id);
+          if (exists) return prev.map((p) => (p.id === mapData.id ? mapData : p));
+          return [mapData, ...prev];
+        });
+      } catch (err) {
+        console.error('Failed to save map before test:', err);
+      }
+      onTest(mapData);
+    })();
   }, [audioFile, songName, notes, duration, editingMap, isPlaying, stopPlayback, onTest]);
 
   /* ── Right-click to delete note ── */
