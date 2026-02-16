@@ -521,6 +521,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             </button>
           );
         })}
+        <div className="ml-auto flex items-center gap-3">
           <label
             htmlFor="personal-upload"
             className="cursor-pointer rounded-md border border-gray-600 px-3 py-1.5 text-sm text-gray-300 transition hover:border-white hover:text-white"
@@ -538,7 +539,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           </label>
 
           <button
-            onClick={() => setShowShop(true)}
+            onClick={() => setShowShop((s) => !s)}
             className="rounded-md border border-yellow-500 bg-yellow-500/10 px-3 py-1.5 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 hover:text-yellow-200"
           >
             🛒 Shop
@@ -562,6 +563,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               ⚙️ Settings
             </button>
           )}
+        </div>
       </nav>
 
       <div
