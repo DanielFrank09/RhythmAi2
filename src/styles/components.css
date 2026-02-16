@@ -1144,11 +1144,12 @@
   /* Position leaderboard just left of the playfield/highway. The engine centers the highway
      and limits its width to min(60vw, lanes*100px) (default 4 lanes => 400px). We mirror that
      here so the leaderboard sits to the left of the highway while remaining vertically centered. */
-  /* Move leaderboard further left into the empty game gutter (visually matches screenshot). */
-  left: 48px;
-  top: 50%;
+    /* Place leaderboard as far left as practical while keeping it visible.
+      Use a small left inset and clamped width so it doesn't overflow on narrow screens. */
+    left: 8px;
+    top: 50%;
   transform: translateY(-50%);
-  width: min(280px, 32vw);
+    width: clamp(200px, 22vw, 280px);
   background: rgba(10, 10, 15, 0.78);
   border: var(--border-width) solid rgba(255, 255, 255, 0.14);
   border-radius: var(--radius-md);
