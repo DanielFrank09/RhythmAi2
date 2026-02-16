@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-const WebSocket = require('ws');
+import { WebSocketServer } from 'ws';
 
 const PORT = process.env.PORT || 8888;
-const wss = new WebSocket.Server({ port: PORT });
+const wss = new WebSocketServer({ port: PORT });
 
 // rooms: roomCode -> Set of clients
 const rooms = new Map();

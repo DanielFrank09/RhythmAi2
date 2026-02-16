@@ -1,6 +1,6 @@
 import type { Difficulty } from '../../../beatmap/BeatmapGenerator';
 
-export type NavigationTab = 'builtin' | 'personal' | 'rhythm-ai' | 'youtube' | 'yt-mp3';
+export type NavigationTab = 'builtin' | 'personal' | 'rhythm-ai' | 'youtube' | 'yt-mp3' | 'multiplayer';
 
 export interface SongOption {
   id: string;

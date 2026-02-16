@@ -13,8 +13,19 @@ export class SignalingClient {
 
   connect() {
     this.ws = new WebSocket(this.url);
-    this.ws.onopen = () => console.log('signaling connected');
+    this.ws.onopen = () => {
+      console.log('signaling connected');
+      for (const h of this.handlers) h('connected', null, this.id ?? undefined);
+    };
     this.ws.onmessage = (ev) => this._onMessage(ev.data);
+    this.ws.onerror = (ev) => {
+      console.warn('signaling ws error', ev);
+      for (const h of this.handlers) h('error', { err: ev }, this.id ?? undefined);
+    };
+    this.ws.onclose = (ev) => {
+      console.log('signaling closed', ev);
+      for (const h of this.handlers) h('closed', { code: ev.code, reason: ev.reason }, this.id ?? undefined);
+    };
   }
 
   _onMessage(raw: any) {
@@ -38,16 +49,44 @@ export class SignalingClient {
     }
   }
 
+  private _sendWhenReady(obj: any) {
+    const msg = JSON.stringify(obj);
+    if (!this.ws) {
+      this.connect();
+    }
+    const ws = this.ws!;
+    try {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(msg);
+        return;
+      }
+      if (ws.readyState === WebSocket.CONNECTING) {
+        const onopen = () => {
+          try { ws.send(msg); } catch (e) { console.warn('send after open failed', e); }
+          ws.removeEventListener('open', onopen);
+        };
+        ws.addEventListener('open', onopen);
+        return;
+      }
+      // If CLOSED or CLOSING, attempt reconnect then send on open
+      ws.addEventListener('open', () => {
+        try { this.ws!.send(msg); } catch (e) { console.warn('send after reconnect failed', e); }
+      }, { once: true });
+    } catch (err) {
+      console.warn('Failed to send message over signaling ws', err);
+    }
+  }
+
   createRoom() {
-    this.ws?.send(JSON.stringify({ type: 'create' }));
+    this._sendWhenReady({ type: 'create' });
   }
 
   joinRoom(code: string) {
-    this.ws?.send(JSON.stringify({ type: 'join', room: code }));
+    this._sendWhenReady({ type: 'join', room: code });
   }
 
   sendSignal(to: string, payload: any) {
-    this.ws?.send(JSON.stringify({ type: 'signal', to, payload }));
+    this._sendWhenReady({ type: 'signal', to, payload });
   }
 
   onMessage(h: SignalHandler) { this.handlers.push(h); }

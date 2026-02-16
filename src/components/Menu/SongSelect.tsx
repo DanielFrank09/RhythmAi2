@@ -1,10 +1,11 @@
 import { useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, type DragEvent } from 'react';
 import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
 import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuilder';
+import MultiplayerLobby from './MultiplayerLobby';
 import { AudioEngine } from '../../audio/AudioEngine';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
-type SongTab = 'builtin' | 'personal' | 'youtube' | 'yt-mp3';
+type SongTab = 'builtin' | 'personal' | 'youtube' | 'yt-mp3' | 'multiplayer';
 
 interface SongEntry {
   id: string;
@@ -120,6 +121,7 @@ const TAB_OPTIONS: { id: SongTab; label: string }[] = [
   { id: 'personal', label: 'Personal' },
   { id: 'youtube', label: 'YouTube' },
   { id: 'yt-mp3', label: 'YouTube to MP3' },
+  { id: 'multiplayer', label: 'Multiplayer' },
 ];
 
 const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
@@ -493,7 +495,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             }
           }}
         >
-          Rhythm&nbsp;Game
+          Rhythm&nbsp;Ai
         </h1>
 
         {TAB_OPTIONS.map((tab) => {
@@ -530,6 +532,13 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               aria-label="Upload personal songs"
             />
           </label>
+
+          <button
+            onClick={() => alert('Shop coming soon')}
+            className="rounded-md border border-yellow-500 bg-yellow-500/10 px-3 py-1.5 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 hover:text-yellow-200"
+          >
+            🛒 Shop
+          </button>
 
           {onOpenBuilder && (
             <button
@@ -574,6 +583,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           {activeTab === 'youtube' ? (
             <div className="flex items-center justify-center h-full min-h-[400px]">
               <p className="text-xl text-yellow-400 font-bold">Under Construction ⚠️</p>
+            </div>
+          ) : activeTab === 'multiplayer' ? (
+            <div className="flex items-center justify-center h-full min-h-[400px]">
+              <MultiplayerLobby onClose={() => setActiveTab('builtin')} />
             </div>
           ) : activeTab === 'yt-mp3' ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[400px] text-center">
