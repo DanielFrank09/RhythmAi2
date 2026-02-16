@@ -69,12 +69,24 @@ export class AudioEngine extends EventEmitter<AudioEngineEventMap> {
 
   /** Set playback rate multiplier; applies to the active source if playing. */
   setPlaybackRate(rate: number): void {
-    this.config.playbackRate = Math.max(0.01, rate);
-    if (this.sourceNode) {
+    const next = Math.max(0.01, rate);
+    // If currently playing, fold the current elapsed time into playStartOffset
+    // using the *current* playback rate so the visible game clock remains
+    // continuous when we change speed.
+    if (this.state === AudioEngineState.PLAYING && this.audioContext) {
+      const now = this.audioContext.currentTime;
+      // compute logical position using the old rate and store it as new offset
+      const logicalPos = this.getCurrentTime();
+      this.playStartOffset = logicalPos;
+      this.playStartContextTime = now;
+    }
+
+    this.config.playbackRate = next;
+    if (this.sourceNode && this.audioContext) {
       try {
-        this.sourceNode.playbackRate.setValueAtTime(this.config.playbackRate, this.audioContext!.currentTime);
+        this.sourceNode.playbackRate.setValueAtTime(this.config.playbackRate, this.audioContext.currentTime);
       } catch (err) {
-        // ignore
+        // ignore environments that don't allow immediate automation
       }
     }
   }
@@ -224,7 +236,11 @@ export class AudioEngine extends EventEmitter<AudioEngineEventMap> {
    */
   getCurrentTime(): number {
     if (this.state === AudioEngineState.PLAYING && this.audioContext) {
-      const elapsed = this.audioContext.currentTime - this.playStartContextTime;
+      // Multiply the real elapsed time by the playback rate so the returned
+      // playback position matches the actual audio buffer progression.
+      const rate = this.config.playbackRate ?? 1;
+      const elapsedReal = this.audioContext.currentTime - this.playStartContextTime;
+      const elapsed = elapsedReal * rate;
       const raw = this.playStartOffset + elapsed + this.config.audioOffset;
       // Clamp to [0, duration]
       return Math.max(0, Math.min(raw, this.getDuration()));
