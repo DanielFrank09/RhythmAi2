@@ -1141,10 +1141,8 @@
 
 .map-leaderboard {
   position: absolute;
-  left: max(
-    var(--space-sm),
-    calc(50% - min(30vw, 200px) - min(280px, 32vw) - var(--space-md))
-  );
+  /* Pin to left edge of the game area (small padding) to match requested UI position */
+  left: 12px;
   top: 50%;
   transform: translateY(-50%);
   width: min(280px, 32vw);
