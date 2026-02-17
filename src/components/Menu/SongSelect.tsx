@@ -4,6 +4,7 @@ import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuild
 // MultiplayerLobby temporarily unused — multiplayer tab shows "Under Development"
 import ShopModal from './ShopModal';
 import { AudioEngine } from '../../audio/AudioEngine';
+import MultiplayerLobby from './MultiplayerLobby';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
 type SongTab = 'builtin' | 'personal' | 'youtube' | 'yt-mp3' | 'multiplayer';
@@ -122,7 +123,7 @@ const TAB_OPTIONS: { id: SongTab; label: string }[] = [
   { id: 'personal', label: 'Personal' },
   { id: 'youtube', label: 'YouTube' },
   { id: 'yt-mp3', label: 'YouTube to MP3' },
-  { id: 'multiplayer', label: 'Multiplayer' },
+  // multiplayer tab removed; opened via dedicated button
 ];
 
 const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
@@ -200,6 +201,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const [demoPlayingSongId, setDemoPlayingSongId] = useState<string | null>(null);
   const [showShop, setShowShop] = useState(false);
   const [showMods, setShowMods] = useState(false);
+  const [showMultiplayer, setShowMultiplayer] = useState(false);
   const [modType, setModType] = useState<'none' | 'speed' | 'slow'>('none');
   const [modValue, setModValue] = useState<number>(1);
   // Auto mod toggle: when enabled, the engine will auto-play this song
@@ -570,6 +572,13 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             </button>
           )}
 
+          <button
+            onClick={() => setShowMultiplayer(true)}
+            className="rounded-md border border-teal-500 bg-teal-500/10 px-3 py-1.5 text-sm font-semibold text-teal-400 transition hover:bg-teal-500/20 hover:text-teal-300"
+          >
+            🌐 Multiplayer
+          </button>
+
           {onOpenSettings && (
             <button
               onClick={onOpenSettings}
@@ -580,6 +589,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           )}
         </div>
       </nav>
+
+        {showMultiplayer && (
+          <MultiplayerLobby onClose={() => setShowMultiplayer(false)} />
+        )}
 
       <div
         onDragOver={handleDragOver}
@@ -604,16 +617,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           {activeTab === 'youtube' ? (
             <div className="flex items-center justify-center h-full min-h-[400px]">
               <p className="text-xl text-yellow-400 font-bold">Under Construction ⚠️</p>
-            </div>
-          ) : activeTab === 'multiplayer' ? (
-            <div className="flex items-center justify-center h-full min-h-[400px] flex-col gap-4">
-              <p className="text-xl text-yellow-400 font-bold">Under Development ⚠️</p>
-              <button
-                onClick={() => setActiveTab('builtin')}
-                style={{ background: 'transparent', border: '1px solid rgba(255, 255, 255, 0.06)', color: 'white', padding: '6px 8px', borderRadius: 6 }}
-              >
-                Close
-              </button>
             </div>
           ) : activeTab === 'yt-mp3' ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[400px] text-center">

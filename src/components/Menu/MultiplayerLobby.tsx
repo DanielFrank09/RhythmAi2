@@ -26,12 +26,14 @@ export const MultiplayerLobby: React.FC<Props> = ({ onClose }) => {
       }
       if (type === 'error') {
         setConnected(false);
-        setLogs((l) => [...l, `Signaling error: ${JSON.stringify(payload)}`]);
+        console.error('Signaling error received:', payload);
+        setLogs((l) => [...l, `Signaling error: ${typeof payload === 'object' ? JSON.stringify(payload, null, 2) : String(payload)}`]);
         return;
       }
       if (type === 'closed') {
         setConnected(false);
-        setLogs((l) => [...l, `Signaling closed: ${JSON.stringify(payload)}`]);
+        console.warn('Signaling closed:', payload);
+        setLogs((l) => [...l, `Signaling closed: ${typeof payload === 'object' ? JSON.stringify(payload, null, 2) : String(payload)}`]);
         return;
       }
       if (type === 'created' || type === 'joined') {
@@ -45,6 +47,7 @@ export const MultiplayerLobby: React.FC<Props> = ({ onClose }) => {
 
       if (type === 'peer-joined') {
         setPlayers((p) => [...p, payload.id]);
+        console.log('Peer joined:', payload.id);
         setLogs((l) => [...l, `Peer joined: ${payload.id}`]);
         setReadyMap((r) => ({ ...r, [payload.id]: false }));
         return;
@@ -52,6 +55,7 @@ export const MultiplayerLobby: React.FC<Props> = ({ onClose }) => {
 
       if (type === 'peer-left') {
         setPlayers((p) => p.filter((id) => id !== payload.id));
+        console.log('Peer left:', payload.id);
         setLogs((l) => [...l, `Peer left: ${payload.id}`]);
         setReadyMap((r) => {
           const copy = { ...r };
@@ -67,6 +71,7 @@ export const MultiplayerLobby: React.FC<Props> = ({ onClose }) => {
       }
 
       if (type === 'data') {
+        console.debug('Signaling data message:', { from, payload });
         if (payload?.cmd === 'start') {
           setLogs((l) => [...l, `Start received from ${from} — song: ${payload.song ?? 'unknown'}`]);
         }
