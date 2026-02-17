@@ -491,7 +491,8 @@ export class BeatmapGenerator {
   ): number {
     // Use beat time scaled to create pattern index
     const timeScale = beat.time * 2; // Scale factor for pattern speed
-    const patternIndex = Math.floor(timeScale) % 16;
+    const patternIndex16 = Math.floor(timeScale) % 16; // 16-step index
+    const patternIndex8 = patternIndex16 % 8; // 8-step alias for patterns that expect 8 steps
     
     // Determine which frequency band is dominant (within active lanes)
     let dominantBand = 0;
@@ -529,55 +530,55 @@ export class BeatmapGenerator {
       // Regular beats: Use patterns
       switch (patternChoice) {
         case 0: // Wave pattern (0,1,2,3,3,2,1,0)
-          if (patternIndex < 4) {
-            lane = patternIndex;
+          if (patternIndex8 < 4) {
+            lane = patternIndex8;
           } else {
-            lane = 7 - patternIndex;
+            lane = 7 - patternIndex8;
           }
           break;
           
         case 1: // Zigzag pattern (0,2,1,3,1,2,0,2)
-          lane = [0, 2, 1, 3, 1, 2, 0, 2][patternIndex % 8];
+          lane = [0, 2, 1, 3, 1, 2, 0, 2][patternIndex8];
           break;
           
         case 2: // Sequential with repetition (0,0,1,1,2,2,3,3)
-          lane = Math.floor(patternIndex / 2) % activeLanes;
+          lane = Math.floor(patternIndex16 / 2) % activeLanes;
           break;
           
         case 3: // Inward spiral (0,3,1,2,1,3,0,2)
-          lane = [0, 3, 1, 2, 1, 3, 0, 2][patternIndex % 8] % activeLanes;
+          lane = [0, 3, 1, 2, 1, 3, 0, 2][patternIndex8] % activeLanes;
           break;
           
         case 4: // Staircase up (0,1,2,3 diagonal run)
-          lane = patternIndex % activeLanes;
+          lane = patternIndex16 % activeLanes;
           break;
           
         case 5: // Bounce-back (0,1,2,3,2,1,0,1,2,3,2,1) – the addictive flow
-          lane = [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1, 2, 3][patternIndex] % activeLanes;
+          lane = [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1, 2, 3][patternIndex16] % activeLanes;
           break;
           
         case 6: // Gallop (same lane repeated then jump: 0,0,0,3,3,3,1,1)
-          lane = [0, 0, 0, 3, 3, 3, 1, 1, 1, 2, 2, 2, 0, 0, 3, 3][patternIndex] % activeLanes;
+          lane = [0, 0, 0, 3, 3, 3, 1, 1, 1, 2, 2, 2, 0, 0, 3, 3][patternIndex16] % activeLanes;
           break;
           
         case 7: // Trill (fast alternation between two lanes: 0,2,0,2,1,3,1,3)
-          lane = [0, 2, 0, 2, 1, 3, 1, 3, 0, 2, 0, 2, 1, 3, 1, 3][patternIndex] % activeLanes;
+          lane = [0, 2, 0, 2, 1, 3, 1, 3, 0, 2, 0, 2, 1, 3, 1, 3][patternIndex16] % activeLanes;
           break;
           
         case 8: // Cascade down then up (3,2,1,0,0,1,2,3) – reverse staircase
-          lane = [3, 2, 1, 0, 0, 1, 2, 3, 3, 2, 1, 0, 0, 1, 2, 3][patternIndex] % activeLanes;
+          lane = [3, 2, 1, 0, 0, 1, 2, 3, 3, 2, 1, 0, 0, 1, 2, 3][patternIndex16] % activeLanes;
           break;
           
         case 9: // Butterfly (edges in, center out: 0,3,1,2,2,1,3,0)
-          lane = [0, 3, 1, 2, 2, 1, 3, 0, 0, 3, 1, 2, 2, 1, 3, 0][patternIndex] % activeLanes;
+          lane = [0, 3, 1, 2, 2, 1, 3, 0, 0, 3, 1, 2, 2, 1, 3, 0][patternIndex16] % activeLanes;
           break;
           
         case 10: // Pulse (center emphasis: 1,2,1,2,0,3,1,2)
-          lane = [1, 2, 1, 2, 0, 3, 1, 2, 1, 2, 1, 2, 3, 0, 2, 1][patternIndex] % activeLanes;
+          lane = [1, 2, 1, 2, 0, 3, 1, 2, 1, 2, 1, 2, 3, 0, 2, 1][patternIndex16] % activeLanes;
           break;
           
         default: // Alternating edges to center (0,3,1,2)
-          lane = [0, 3, 1, 2][patternIndex % 4] % activeLanes;
+          lane = [0, 3, 1, 2][patternIndex16 % 4] % activeLanes;
           break;
       }
       
@@ -608,7 +609,18 @@ export class BeatmapGenerator {
       }
     }
     
-    return laneOffset + lane;
+    // Ensure we never return an out-of-range lane index. Defensive clamp
+    const absLane = laneOffset + lane;
+    const clamped = Math.max(0, Math.min(this.config.laneCount - 1, absLane));
+    if (clamped !== absLane) {
+      // Fallback: if our pattern computation somehow produced an invalid
+      // lane (shouldn't happen), clamp to a valid lane to avoid runtime
+      // errors like "Cannot read properties of undefined (reading 'push')".
+      // A console warning helps during debugging.
+      // eslint-disable-next-line no-console
+      console.warn('[BeatmapGenerator] clamped invalid lane', { requested: absLane, clamped });
+    }
+    return clamped;
   }
 
   // ── Chord expansion ──────────────────────────────────────────────────────
