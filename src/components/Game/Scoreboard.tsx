@@ -3,9 +3,10 @@ import type { ScoreState } from '../../engine/types';
 
 interface ScoreboardProps {
   score: ScoreState;
+  hideRight?: boolean;
 }
 
-export const Scoreboard = memo<ScoreboardProps>(({ score }) => {
+export const Scoreboard = memo<ScoreboardProps>(({ score, hideRight = false }) => {
   const isMaxMultiplier = score.multiplier >= 6;
   
   return (
@@ -18,15 +19,16 @@ export const Scoreboard = memo<ScoreboardProps>(({ score }) => {
           {score.accuracy.toFixed(1)}%
         </div>
       </div>
-
-      <div className="scoreboard__right">
-        <div className="scoreboard__item scoreboard__item--combo">
-          {score.combo}x
+      {!hideRight && (
+        <div className="scoreboard__right">
+          <div className="scoreboard__item scoreboard__item--combo">
+            {score.combo}x
+          </div>
+          <div className={`scoreboard__item scoreboard__item--multiplier ${isMaxMultiplier ? 'max-multiplier' : ''}`}>
+            ×{score.multiplier}
+          </div>
         </div>
-        <div className={`scoreboard__item scoreboard__item--multiplier ${isMaxMultiplier ? 'max-multiplier' : ''}`}>
-          ×{score.multiplier}
-        </div>
-      </div>
+      )}
     </div>
   );
 });

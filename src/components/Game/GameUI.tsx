@@ -1,7 +1,8 @@
 import { memo } from 'react';
 import type { ScoreState } from '../../engine/types';
 import { Scoreboard } from './Scoreboard';
-import { ComboDisplay } from './ComboDisplay';
+// Combo is now shown inline in the top-controls; keep component import for other uses
+// but avoid unused import warning by removing it here.
 import { ProgressBar } from './ProgressBar';
 import { HitFeedback } from './HitFeedback';
 import { SlavaSongEffects } from './SlavaSongEffects';
@@ -76,8 +77,27 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
           style={{ width: `${clampedHealth * 100}%`, background: barStyle.color, boxShadow: barStyle.shadow }}
         />
       </div>
-      <Scoreboard score={score} />
-      <ComboDisplay combo={score.combo} />
+      <Scoreboard score={score} hideRight />
+
+      {/* Top controls: multiplier, speed, combo — centered horizontally between items */}
+      <div className="top-controls" aria-hidden>
+        <div className={`scoreboard__item scoreboard__item--multiplier ${score.multiplier >= 6 ? 'max-multiplier' : ''}`}>
+          ×{score.multiplier}
+        </div>
+
+        <div className="game-speed-indicator" aria-hidden={false}>
+          <div className="game-speed-indicator__label">Speed</div>
+          <div className="game-speed-indicator__value">x{activeMultiplier.toFixed(2)}</div>
+        </div>
+
+        {/* Inline combo display for top-controls (only visible when combo >= 10) */}
+        {score.combo >= 10 && (
+          <div className="combo-display combo-display--inline">
+            <div className="combo-display__count">{score.combo}</div>
+            <div className="combo-display__label">Combo</div>
+          </div>
+        )}
+      </div>
       <HitFeedback 
         key={judgmentKey} 
         judgment={lastJudgment} 
@@ -102,10 +122,7 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
         )}
       </div>
       <ProgressBar progress={progress} />
-      <div className="game-speed-indicator" aria-hidden={false}>
-        <div className="game-speed-indicator__label">Speed</div>
-        <div className="game-speed-indicator__value">x{activeMultiplier.toFixed(2)}</div>
-      </div>
+      
       <div className="game-volume-controls">
         <div className="game-volume-controls__row">
           <label className="game-volume-controls__label">Music {Math.round(musicVolume * 100)}%</label>

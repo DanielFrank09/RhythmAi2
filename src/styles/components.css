@@ -1078,6 +1078,14 @@
   text-align: center;
 }
 
+.combo-display--inline {
+  position: relative;
+  top: auto;
+  right: auto;
+  pointer-events: none;
+  text-align: center;
+}
+
 .combo-display__count {
   font-family: var(--font-mono);
   font-size: 3.5rem;
@@ -1098,14 +1106,20 @@
 
 /* Speed indicator styling */
 .game-speed-indicator {
-  position: absolute;
-  /* Align vertically with the scoreboard/combo which live near the top padding */
-  top: var(--space-xl);
-  /* Place between scoreboard right-area and combo display (right:18%) */
-  right: 14%;
   pointer-events: none;
   text-align: center;
   z-index: 60;
+}
+
+/* Top-controls container that holds multiplier, speed, and combo inline */
+.top-controls {
+  position: absolute;
+  top: var(--space-xl);
+  right: var(--space-lg);
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  pointer-events: none;
 }
 .game-speed-indicator__label {
   font-size: 0.8rem;
