@@ -771,6 +771,20 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                       <div className="text-sm text-gray-300">{modValue.toFixed(2)}x</div>
                     </div>
                   )}
+                  {modType === 'speed' && (
+                    <div className="mt-2 flex items-center gap-2">
+                      { [1, 2, 5, 10, 20].map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => setModValue(v)}
+                          className={`rounded px-2 py-1 text-sm ${modValue === v ? 'bg-indigo-600 text-white' : 'bg-black/30 text-gray-200'}`}
+                        >
+                          {v}x
+                        </button>
+                      )) }
+                    </div>
+                  )}
                   {modType === 'slow' && (
                     <div className="flex items-center gap-3">
                       <input type="range" min={0.1} max={0.9} step={0.01} value={modValue} onChange={(e) => setModValue(Number(e.target.value))} />
