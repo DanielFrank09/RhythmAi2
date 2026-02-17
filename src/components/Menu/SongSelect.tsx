@@ -126,6 +126,7 @@ const TAB_OPTIONS: { id: SongTab; label: string }[] = [
 ];
 
 const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
+  { value: 'auto', label: 'Auto🤖', color: 'bg-gray-700 hover:bg-gray-600' },
   { value: 'easy', label: 'Easy', color: 'bg-green-500 hover:bg-green-400' },
   { value: 'medium', label: 'Medium', color: 'bg-orange-500 hover:bg-orange-400' },
   { value: 'hard', label: 'Hard', color: 'bg-red-500 hover:bg-red-400' },
@@ -155,6 +156,7 @@ function fileNameToTitle(fileName: string): string {
 }
 
 const DIFFICULTY_RANK: Record<Difficulty, number> = {
+  auto: 0,
   easy: 1,
   medium: 2,
   hard: 3,
@@ -178,6 +180,7 @@ function getHardestClearedDifficulty(
 }
 
 const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
+  auto: 'bg-gray-700 text-white',
   easy: 'bg-green-500 text-white',
   medium: 'bg-orange-500 text-white',
   hard: 'bg-red-500 text-white',

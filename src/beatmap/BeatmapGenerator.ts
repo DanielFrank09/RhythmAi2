@@ -21,7 +21,7 @@ import { BeatDetector, type DetectedBeat, type BeatDetectionResult } from '../au
 
 // ── Public types ─────────────────────────────────────────────────────────────
 
-export type Difficulty = 'easy' | 'medium' | 'hard' | 'extreme' | 'deadly';
+export type Difficulty = 'auto' | 'easy' | 'medium' | 'hard' | 'extreme' | 'deadly';
 
 /** Hold note duration categories. */
 export type HoldDuration = 'short' | 'medium' | 'long';
@@ -95,6 +95,18 @@ interface DifficultyProfile {
 }
 
 const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
+  auto: {
+    sensitivity: 0.3,
+    minLaneGap: 0.6,
+    minGlobalGap: 0.4,
+    maxChordSize: 1,
+    densityFactor: 0.3,
+    activeLanes: 3,
+    strengthFloor: 0.4,
+    holdFraction: 0.5,
+    minSustainDuration: 0.6,
+    strengthSensitivity: 0.2,
+  },
   easy: {
     sensitivity: 0.3,
     minLaneGap: 0.6,

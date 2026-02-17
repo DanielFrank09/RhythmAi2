@@ -522,9 +522,15 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     // 1. Spawn upcoming notes
     this.spawnNotes(songTime);
 
-    // 2. Process player input (with timestamp-based timing correction)
-    const inputs = this.input.consumeQueue();
-    this.processInputs(inputs, songTime, now);
+    // 2. Auto-play support: if difficulty is set to 'auto', the engine will
+    // automatically hit notes with perfect timing and handle holds. Otherwise
+    // process real player input normally.
+    if (this.difficulty === 'auto') {
+      this.processAutoPlay(songTime);
+    } else {
+      const inputs = this.input.consumeQueue();
+      this.processInputs(inputs, songTime, now);
+    }
 
     // 3. Update note positions & detect misses (with jank protection)
     this.updateNotes(songTime, prevSongTime);
@@ -569,6 +575,82 @@ export class GameEngine extends EventEmitter<GameEventMap> {
       };
       this.activeNotes.push(active);
       this.nextNoteIndex++;
+    }
+  }
+
+  /** Auto-play: automatically hit notes perfectly for the player. */
+  private processAutoPlay(songTime: number): void {
+    // For simplicity, we will: (a) ignore player inputs, (b) hit tap notes
+    // when songTime is within perfect window, and (c) start+complete holds
+    // automatically by marking them held at perfect and completing on end.
+    const perfectWindow = this.config.hitWindow.perfect;
+
+    for (const note of this.activeNotes) {
+      if (note.state !== NoteState.ACTIVE) continue;
+
+      // Taps
+      if (!note.holdDuration || note.holdDuration <= 0) {
+        const dt = songTime - note.time;
+        if (Math.abs(dt) <= perfectWindow) {
+          // Register perfect hit
+          note.state = NoteState.HIT;
+          note.judgment = HitJudgment.PERFECT;
+          note.judgedAt = songTime;
+
+          const hitResult = this.scoreEngine.registerHit(HitJudgment.PERFECT);
+          this.renderer.addSplash(note.lane, HitJudgment.PERFECT, songTime);
+          this.playHitSound(HitJudgment.PERFECT);
+
+          this.emit(GameEvent.NOTE_HIT, {
+            note,
+            judgment: HitJudgment.PERFECT,
+            timing: 0,
+            points: hitResult.points,
+            multiplier: hitResult.multiplier,
+          });
+          this.emit(GameEvent.SCORE_UPDATE, { score: this.scoreEngine.getState() });
+        }
+      } else {
+        // Hold note: start holding when within perfect window, complete at end
+        if (!note.isBeingHeld) {
+          const dt = songTime - note.time;
+          if (Math.abs(dt) <= perfectWindow) {
+            note.state = NoteState.HIT;
+            note.judgment = HitJudgment.PERFECT;
+            note.judgedAt = songTime;
+            note.isBeingHeld = true;
+            note.holdCompleted = false;
+
+            this.renderer.addSplash(note.lane, HitJudgment.PERFECT, songTime);
+            this.playHitSound(HitJudgment.PERFECT);
+
+            this.emit(GameEvent.NOTE_HIT, {
+              note,
+              judgment: HitJudgment.PERFECT,
+              timing: 0,
+              points: 0,
+              multiplier: this.scoreEngine.getState().multiplier,
+            });
+          }
+        } else if (note.isBeingHeld && !note.holdCompleted) {
+          const holdEnd = note.time + (note.holdDuration ?? 0);
+          if (songTime >= holdEnd - 0.001) {
+            // Complete hold
+            note.holdCompleted = true;
+            const judgment = note.judgment ?? HitJudgment.PERFECT;
+            const hitResult = this.scoreEngine.registerHit(judgment, note.holdType);
+            this.renderer.addSplash(note.lane, judgment, songTime);
+            this.emit(GameEvent.NOTE_HIT, {
+              note,
+              judgment,
+              timing: 0,
+              points: hitResult.points,
+              multiplier: hitResult.multiplier,
+            });
+            this.emit(GameEvent.SCORE_UPDATE, { score: this.scoreEngine.getState() });
+          }
+        }
+      }
     }
   }
 

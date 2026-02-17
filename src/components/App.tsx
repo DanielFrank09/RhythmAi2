@@ -26,6 +26,7 @@ const TRACK_END_FORCE_FINISH_DELAY_MS = 450;
 
 // Reward config: base coins per difficulty
 const BASE_REWARD_BY_DIFFICULTY: Record<Difficulty, number> = {
+  auto: 0,
   easy: 10,
   medium: 25,
   hard: 50,
@@ -35,6 +36,7 @@ const BASE_REWARD_BY_DIFFICULTY: Record<Difficulty, number> = {
 
 // Scroll speed multipliers relative to MEDIUM difficulty
 const SCROLL_MULTIPLIER_BY_DIFFICULTY: Record<Difficulty, number> = {
+  auto: 1.0,
   easy: 1.0,
   medium: 1.0,
   hard: 1.2,
