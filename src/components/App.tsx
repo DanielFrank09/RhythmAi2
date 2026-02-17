@@ -33,6 +33,15 @@ const BASE_REWARD_BY_DIFFICULTY: Record<Difficulty, number> = {
   deadly: 200,
 };
 
+// Scroll speed multipliers relative to MEDIUM difficulty
+const SCROLL_MULTIPLIER_BY_DIFFICULTY: Record<Difficulty, number> = {
+  easy: 1.0,
+  medium: 1.0,
+  hard: 1.2,
+  extreme: 1.35,
+  deadly: 1.5,
+};
+
 // Rank multipliers by rank label
 const RANK_MULTIPLIERS: Record<string, number> = {
   SSS: 2.0,
@@ -567,6 +576,14 @@ export function App() {
       const gameEngine = createGameEngine(audioEngine);
       if (!gameEngine) throw new Error('Canvas not available');
       gameEngineRef.current = gameEngine;
+      // Adjust scroll speed according to difficulty (relative to medium)
+      try {
+        const base = gameEngine.getConfig().scrollSpeed ?? 800;
+        const mult = SCROLL_MULTIPLIER_BY_DIFFICULTY[difficulty] ?? 1;
+        gameEngine.setScrollSpeed(Math.round(base * mult));
+      } catch (e) {
+        // Safe fallback: ignore if engine doesn't expose config
+      }
       gameEngine.setMusicVolume(musicVolume);
       gameEngine.setSfxVolume(sfxVolume);
       gameEngine.setMissDipEnabled(missDipEnabled);
