@@ -94,6 +94,8 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   private speedMap: Array<{ time: number; multiplier: number }> = [];
   // Difficulty (optional) to apply difficulty-specific constraints
   private difficulty: Difficulty | null = null;
+  // Song time when the game was started (audio time snapshot). Used for grace period.
+  private songStartTime: number | null = null;
 
   // Fixed timestep accumulator for stable FPS
   private fixedDeltaTime = 1 / 100; // Updated based on targetFPS
@@ -181,16 +183,30 @@ export class GameEngine extends EventEmitter<GameEventMap> {
       return;
     }
     // Ensure sorted and normalised
-    this.speedMap = [...map].sort((a, b) => a.time - b.time);
+    const sorted = [...map].sort((a, b) => a.time - b.time);
+    // If difficulty has minima, clamp entries to avoid dips below minimum
+    const minForDiff = this.getDifficultyMinimum();
+    if (minForDiff > 0) {
+      this.speedMap = sorted.map((p) => ({ time: p.time, multiplier: Math.max(p.multiplier, minForDiff) }));
+    } else {
+      this.speedMap = sorted;
+    }
   }
 
   /** Set current difficulty so multiplier rules can be applied. */
   setDifficulty(d: Difficulty | null): void {
     this.difficulty = d;
+    // Re-apply difficulty minima to existing speedMap if present
+    const minForDiff = this.getDifficultyMinimum();
+    if (minForDiff > 0 && this.speedMap.length > 0) {
+      this.speedMap = this.speedMap.map((p) => ({ time: p.time, multiplier: Math.max(p.multiplier, minForDiff) }));
+    }
   }
 
   /** Query active multiplier at given song time. */
   getActiveMultiplier(songTime: number): number {
+    // 1s grace period: if the song just started playing, keep multiplier at 1.0
+    if (this.songStartTime !== null && songTime - this.songStartTime < 1.0) return 1;
     if (!this.speedMap || this.speedMap.length === 0) return 1;
     // Find the interval containing songTime
     let idx = 0;
@@ -207,14 +223,18 @@ export class GameEngine extends EventEmitter<GameEventMap> {
       mult = current.multiplier * (1 - t) + next.multiplier * t;
     }
 
-    // Apply difficulty-specific minimums
-    if (this.difficulty === 'extreme') {
-      mult = Math.max(mult, 1.05);
-    } else if (this.difficulty === 'deadly') {
-      mult = Math.max(mult, 1.15);
-    }
+    // Apply difficulty-specific minimums as a final clamp
+    const minForDiff = this.getDifficultyMinimum();
+    if (minForDiff > 0) mult = Math.max(mult, minForDiff);
 
     return mult;
+  }
+
+  /** Return minimum multiplier enforced by difficulty, or 0 if none. */
+  private getDifficultyMinimum(): number {
+    if (this.difficulty === 'extreme') return 1.05;
+    if (this.difficulty === 'deadly') return 1.15;
+    return 0;
   }
 
   /** Update target FPS at runtime. */
@@ -328,6 +348,11 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     this.input.attach();
     window.addEventListener('keydown', this.handlePauseKey);
 
+    // Record the authoritative song start time so UI/engine can apply a short
+    // grace period where adaptive speed changes are suppressed.
+    try {
+      this.songStartTime = this.audioEngine.getCurrentTime();
+    } catch {}
     this.startLoop();
   }
 

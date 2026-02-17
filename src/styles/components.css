@@ -1115,11 +1115,15 @@
 .top-controls {
   position: absolute;
   top: var(--space-xl);
-  right: var(--space-lg);
+  right: calc(var(--space-lg) - 0.8rem);
   display: flex;
   align-items: center;
-  gap: 1.25rem;
+  gap: 2rem;
   pointer-events: none;
+}
+
+.game-speed-indicator {
+  margin-left: 0.6rem;
 }
 .game-speed-indicator__label {
   font-size: 0.8rem;
