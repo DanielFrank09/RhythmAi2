@@ -237,6 +237,9 @@ export function App() {
   const currentModsRef = useRef<{ auto?: boolean; speedMod?: number } | null>(null);
   const currentSongMetaRef = useRef<{ songId: string; songName: string } | null>(null);
   const uiIntervalRef = useRef<number | null>(null);
+  const backgroundVideoRef = useRef<HTMLVideoElement | null>(null);
+  const backgroundVideoUrlRef = useRef<string | null>(null);
+  const videoSyncTimerRef = useRef<number | null>(null);
   const lastPlayerInputAtRef = useRef<number>(performance.now());
   const lastDrainTickAtRef = useRef<number | null>(null);
   const nearTrackEndAtRef = useRef<number | null>(null);
@@ -492,6 +495,30 @@ export function App() {
     audioEndedUnsubscribeRef.current = null;
   }, []);
 
+  const removeBackgroundVideo = useCallback(() => {
+    if (videoSyncTimerRef.current !== null) {
+      cancelAnimationFrame(videoSyncTimerRef.current);
+      videoSyncTimerRef.current = null;
+    }
+    const v = backgroundVideoRef.current;
+    if (v) {
+      try { v.pause(); } catch {}
+      if (v.parentElement) v.parentElement.removeChild(v);
+      backgroundVideoRef.current = null;
+    }
+    if (backgroundVideoUrlRef.current) {
+      try { URL.revokeObjectURL(backgroundVideoUrlRef.current); } catch {}
+      backgroundVideoUrlRef.current = null;
+    }
+    // Inform renderer to stop using video background
+    try { (gameEngineRef.current as any)?.getRenderer?.()?.setBackgroundVideo?.(null); } catch {}
+    // Reset canvas visuals
+    if (canvasRef.current) {
+      canvasRef.current.style.opacity = '';
+      canvasRef.current.style.zIndex = '';
+    }
+  }, []);
+
   // ── Cleanup on unmount ─────────────────────────────────────────────────
   useEffect(() => {
     return () => {
@@ -499,6 +526,7 @@ export function App() {
       stopUIUpdates();
       gameEngineRef.current?.dispose();
       void audioEngineRef.current?.dispose();
+      removeBackgroundVideo();
     };
   }, [clearAudioEndedListener, stopUIUpdates]);
 
@@ -560,7 +588,46 @@ export function App() {
       // Ensure requested playback rate is applied
       audioEngine.setPlaybackRate(playbackRate);
 
-      // Load audio file
+      // If file is a video, create a background video element for visuals.
+      let isVideo = false;
+      if (file.type && file.type.startsWith('video/')) {
+        isVideo = true;
+        // Create video element and insert behind the canvas
+        try {
+          removeBackgroundVideo();
+          const url = URL.createObjectURL(file);
+          backgroundVideoUrlRef.current = url;
+          const videoEl = document.createElement('video');
+          videoEl.src = url;
+          videoEl.muted = true;
+          videoEl.playsInline = true;
+          videoEl.loop = false;
+          videoEl.preload = 'auto';
+          videoEl.style.position = 'absolute';
+          videoEl.style.top = '0';
+          videoEl.style.left = '0';
+          videoEl.style.width = '100%';
+          videoEl.style.height = '100%';
+          videoEl.style.objectFit = 'cover';
+          videoEl.style.zIndex = '0';
+          videoEl.style.pointerEvents = 'none';
+          const container = canvasRef.current?.parentElement ?? document.body;
+          container.insertBefore(videoEl, canvasRef.current ?? null);
+          backgroundVideoRef.current = videoEl;
+          // Make canvas slightly translucent so video is visible beneath
+          if (canvasRef.current) {
+            canvasRef.current.style.opacity = '0.92';
+            canvasRef.current.style.zIndex = '1';
+          }
+          // Inform renderer if available
+          try { (gameEngineRef.current as any)?.getRenderer?.()?.setBackgroundVideo?.(videoEl); } catch {}
+        } catch (err) {
+          console.warn('Failed to create background video element', err);
+        }
+      }
+
+      // Load audio file (AudioEngine will attempt to decode audio from the file;
+      // many MP4s with embedded audio are decodable by the browser.)
       await audioEngine.load(file);
       setBeatmapProgress(5);
 
@@ -630,6 +697,32 @@ export function App() {
 
       // Start playback
       await audioEngine.play();
+      // If we have a background video, attempt to sync/play it to the audio clock
+      if (isVideo && backgroundVideoRef.current) {
+        const v = backgroundVideoRef.current;
+        try {
+          v.currentTime = audioEngine.getCurrentTime();
+        } catch {}
+        v.playbackRate = audioEngine.getPlaybackRate();
+        // start playback (may return a promise)
+        try { void v.play(); } catch {}
+
+        // Small RAF-based sync to reduce drift
+        const sync = () => {
+          videoSyncTimerRef.current = requestAnimationFrame(() => {
+            try {
+              const audioT = audioEngine.getCurrentTime();
+              const diff = Math.abs((v.currentTime ?? 0) - audioT);
+              if (diff > 0.12) {
+                try { v.currentTime = audioT; } catch {}
+              }
+              v.playbackRate = audioEngine.getPlaybackRate();
+            } catch {}
+            sync();
+          });
+        };
+        sync();
+      }
       gameEngine.start();
       clearAudioEndedListener();
       audioEndedUnsubscribeRef.current = audioEngine.on(AudioEngineEvent.ENDED, () => {
@@ -752,6 +845,7 @@ export function App() {
     failTriggeredRef.current = false;
     isBuilderTestRef.current = false;
     setBuilderTestMap(null);
+    removeBackgroundVideo();
     setAppState('menu');
     setActiveMultiplier(1);
   }, [clearAudioEndedListener, stopUIUpdates]);

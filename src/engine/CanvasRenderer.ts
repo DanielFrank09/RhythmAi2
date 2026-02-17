@@ -48,6 +48,10 @@ export class CanvasRenderer {
   private ctx: CanvasRenderingContext2D;
   private config: RendererConfig;
   private dpr = 1;
+  // Optional background video element (rendered behind the canvas)
+  private backgroundVideo: HTMLVideoElement | null = null;
+  // When true, skip drawing opaque background so video shows through
+  private useVideoBackground = false;
 
   // Pre-computed per-lane geometry (recalculated on resize)
   private laneWidth = 0;
@@ -61,7 +65,7 @@ export class CanvasRenderer {
 
   constructor(canvas: HTMLCanvasElement, config?: Partial<RendererConfig>) {
     this.canvas = canvas;
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) throw new Error('CanvasRenderer: Failed to get 2D context.');
     this.ctx = ctx;
 
@@ -150,8 +154,21 @@ export class CanvasRenderer {
 
   private drawBackground(w: number, h: number): void {
     const { ctx, config } = this;
+    // If a video background is active, allow the DOM video element to
+    // show through by skipping the opaque background fill.
+    if (this.useVideoBackground && this.backgroundVideo) {
+      // Ensure canvas itself is transparent (alpha true set on context)
+      return;
+    }
+
     ctx.fillStyle = config.backgroundColor;
     ctx.fillRect(0, 0, w, h);
+  }
+
+  /** Attach or detach an HTMLVideoElement to use as visual background. */
+  setBackgroundVideo(video: HTMLVideoElement | null): void {
+    this.backgroundVideo = video;
+    this.useVideoBackground = !!video;
   }
 
   private drawHighway(_w: number, h: number, laneCount: number): void {

@@ -299,8 +299,12 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       const demoEngine = new AudioEngine({ volume: 0.3 }); // Lower volume for demo
       demoAudioEngineRef.current = demoEngine;
 
-      // Load the song
+      // Load the song (skip demo for video files)
       if (song.file) {
+        if (song.file.type.startsWith('video/')) {
+          // Skip audio demo for video files
+          return;
+        }
         await demoEngine.load(song.file);
       } else if (song.path) {
         const response = await fetch(song.path);
@@ -350,10 +354,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   }, [playDemo]);
 
   const addPersonalFiles = useCallback((files: File[]) => {
-    const audioFiles = files.filter((file) => file.type.startsWith('audio/'));
-    if (!audioFiles.length) return;
+    const mediaFiles = files.filter((file) => file.type.startsWith('audio/') || file.type.startsWith('video/'));
+    if (!mediaFiles.length) return;
 
-    const mapped: SongEntry[] = audioFiles.map((file) => ({
+    const mapped: SongEntry[] = mediaFiles.map((file) => ({
       id: `personal-${Date.now()}-${Math.random().toString(36).slice(2, 9)}-${file.name}`,
       name: fileNameToTitle(file.name),
       source: 'personal' as const,
@@ -537,11 +541,11 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             <input
               id="personal-upload"
               type="file"
-              accept="audio/*"
+              accept="audio/*,video/*"
               multiple
               onChange={handleUploadFiles}
               className="hidden"
-              aria-label="Upload personal songs"
+              aria-label="Upload personal songs or videos"
             />
           </label>
 
