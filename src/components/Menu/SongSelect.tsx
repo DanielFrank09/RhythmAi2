@@ -123,7 +123,7 @@ const TAB_OPTIONS: { id: SongTab; label: string }[] = [
   { id: 'personal', label: 'Personal' },
   { id: 'youtube', label: 'YouTube' },
   { id: 'yt-mp3', label: 'YouTube to MP3' },
-  // multiplayer tab removed; opened via dedicated button
+  { id: 'multiplayer', label: 'Multiplayer' },
 ];
 
 const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
