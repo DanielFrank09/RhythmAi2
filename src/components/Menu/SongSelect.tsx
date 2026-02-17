@@ -205,6 +205,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const [showMods, setShowMods] = useState(false);
   const [modType, setModType] = useState<'none' | 'speed' | 'slow'>('none');
   const [modValue, setModValue] = useState<number>(1);
+  // When `Auto🤖` is selected, choose which base difficulty Auto should emulate
+  const [autoBaseDifficulty, setAutoBaseDifficulty] = useState<Difficulty>('easy');
 
   // Load personal songs from IndexedDB on mount
   useEffect(() => {
@@ -404,10 +406,13 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
     if (!selectedDifficulty) return;
 
+    // Resolve `auto` to the chosen base difficulty for generation and engine rules
+    const actualDifficulty: Difficulty = selectedDifficulty === 'auto' ? autoBaseDifficulty : selectedDifficulty;
+
     // Handle personal songs with File objects
     if (selectedSong.file) {
       const rate = modType === 'none' ? 1 : modValue;
-      onStartGame(selectedSong.file, selectedDifficulty, selectedSong.id, selectedSong.name, rate);
+      onStartGame(selectedSong.file, actualDifficulty, selectedSong.id, selectedSong.name, rate);
       return;
     }
 
@@ -422,7 +427,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         const blob = await response.blob();
         const file = new File([blob], selectedSong.path.split('/').pop() ?? 'song.mp3', { type: blob.type || 'audio/mpeg' });
         const rate = modType === 'none' ? 1 : modValue;
-        onStartGame(file, selectedDifficulty, selectedSong.id, selectedSong.name, rate);
+        onStartGame(file, actualDifficulty, selectedSong.id, selectedSong.name, rate);
       } catch (error) {
         console.error('Error loading song:', error);
       }

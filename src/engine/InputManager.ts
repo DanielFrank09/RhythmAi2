@@ -99,6 +99,16 @@ export class InputManager {
     return this.laneHeld[lane] ?? false;
   }
 
+  /** Programmatically set a lane pressed state (used by autoplay). */
+  setLanePressed(lane: number, pressed: boolean): void {
+    if (lane < 0 || lane >= this.laneHeld.length) return;
+    this.laneHeld[lane] = pressed;
+    // Keep keysDown in sync for any logic that inspects it (use synthetic keys)
+    const synthetic = `__auto_${lane}`;
+    if (pressed) this.keysDown.add(synthetic);
+    else this.keysDown.delete(synthetic);
+  }
+
   /** Snapshot of all lane held states (for the renderer). */
   getLanePressedSnapshot(): boolean[] {
     return [...this.laneHeld];

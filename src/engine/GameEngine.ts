@@ -612,7 +612,7 @@ export class GameEngine extends EventEmitter<GameEventMap> {
         }
       } else {
         // Hold note: start holding when within perfect window, complete at end
-        if (!note.isBeingHeld) {
+          if (!note.isBeingHeld) {
           const dt = songTime - note.time;
           if (Math.abs(dt) <= perfectWindow) {
             note.state = NoteState.HIT;
@@ -620,6 +620,10 @@ export class GameEngine extends EventEmitter<GameEventMap> {
             note.judgedAt = songTime;
             note.isBeingHeld = true;
             note.holdCompleted = false;
+
+              // Mark lane pressed in InputManager so hold-drop detection
+              // and renderer treat the lane as held.
+              try { this.input.setLanePressed(note.lane, true); } catch {}
 
             this.renderer.addSplash(note.lane, HitJudgment.PERFECT, songTime);
             this.playHitSound(HitJudgment.PERFECT);
@@ -632,7 +636,7 @@ export class GameEngine extends EventEmitter<GameEventMap> {
               multiplier: this.scoreEngine.getState().multiplier,
             });
           }
-        } else if (note.isBeingHeld && !note.holdCompleted) {
+          } else if (note.isBeingHeld && !note.holdCompleted) {
           const holdEnd = note.time + (note.holdDuration ?? 0);
           if (songTime >= holdEnd - 0.001) {
             // Complete hold
@@ -640,6 +644,8 @@ export class GameEngine extends EventEmitter<GameEventMap> {
             const judgment = note.judgment ?? HitJudgment.PERFECT;
             const hitResult = this.scoreEngine.registerHit(judgment, note.holdType);
             this.renderer.addSplash(note.lane, judgment, songTime);
+            // Release synthetic lane press
+            try { this.input.setLanePressed(note.lane, false); } catch {}
             this.emit(GameEvent.NOTE_HIT, {
               note,
               judgment,
