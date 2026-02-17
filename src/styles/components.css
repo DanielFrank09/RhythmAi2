@@ -1090,10 +1090,33 @@
 
 .combo-display__label {
   font-size: var(--font-size-xl);
-  color: var(--color-text-secondary);
+  color: white;
   text-transform: uppercase;
   letter-spacing: 0.2em;
   margin-top: var(--space-sm);
+}
+
+/* Speed indicator styling */
+.game-speed-indicator {
+  position: absolute;
+  top: 22%;
+  right: 18%;
+  pointer-events: none;
+  text-align: center;
+  z-index: 60;
+}
+.game-speed-indicator__label {
+  font-size: 0.8rem;
+  color: rgba(255,255,255,0.85);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.game-speed-indicator__value {
+  font-family: var(--font-mono);
+  font-size: 2.25rem; /* larger */
+  font-weight: var(--font-weight-bold);
+  color: #ffffff;
+  text-shadow: 0 4px 18px rgba(255,255,255,0.08);
 }
 
 @keyframes comboPulse {

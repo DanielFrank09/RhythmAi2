@@ -591,6 +591,14 @@ export function App() {
       } catch (e) {
         // Safe fallback: ignore if engine doesn't expose config
       }
+      // Provide adaptive speed map if generator produced one and set initial active multiplier
+      if ((beatmap as any).speedMap) {
+        try {
+          gameEngine.setSpeedMap((beatmap as any).speedMap);
+          const initialMult = gameEngine.getActiveMultiplier(audioEngine.getCurrentTime());
+          setActiveMultiplier(initialMult);
+        } catch {}
+      }
       gameEngine.setMusicVolume(musicVolume);
       gameEngine.setSfxVolume(sfxVolume);
       gameEngine.setMissDipEnabled(missDipEnabled);
@@ -675,6 +683,14 @@ export function App() {
 
       // Load beatmap
       gameEngine.loadBeatmap(current.beatmap.notes);
+      // Provide adaptive speed map if present and set HUD initial multiplier
+      if ((current.beatmap as any).speedMap) {
+        try {
+          gameEngine.setSpeedMap((current.beatmap as any).speedMap);
+          const initialMult = gameEngine.getActiveMultiplier(audioEngine.getCurrentTime());
+          setActiveMultiplier(initialMult);
+        } catch {}
+      }
 
       // Reset UI
       setScore({ ...INITIAL_SCORE });
@@ -730,6 +746,7 @@ export function App() {
     isBuilderTestRef.current = false;
     setBuilderTestMap(null);
     setAppState('menu');
+    setActiveMultiplier(1);
   }, [clearAudioEndedListener, stopUIUpdates]);
 
   const handleFPSChange = useCallback((fps: TargetFPS) => {
