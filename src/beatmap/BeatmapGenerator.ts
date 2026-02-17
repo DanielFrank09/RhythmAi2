@@ -145,16 +145,20 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthSensitivity: 0.8,
   },
   deadly: {
-    sensitivity: 0.88,
-    minLaneGap: 0.10,
-    minGlobalGap: 0.06,
+    // Slightly softened from prior settings to make Deadly demanding but
+    // not outright impossible. Reduce density and widen lane gaps a bit.
+    sensitivity: 0.82,
+    minLaneGap: 0.12,
+    minGlobalGap: 0.08,
     maxChordSize: 4,
-    densityFactor: 0.95,
+    densityFactor: 0.90,
     activeLanes: 4,
-    strengthFloor: 0.06,
-    holdFraction: 0.9,
-    minSustainDuration: 0.2,
-    strengthSensitivity: 1.0,
+    strengthFloor: 0.08,
+    holdFraction: 0.88,
+    minSustainDuration: 0.22,
+    // Keep sensitivity high but slightly lower than before so adaptive speed
+    // doesn't spike as extremely.
+    strengthSensitivity: 0.95,
   },
 };
 

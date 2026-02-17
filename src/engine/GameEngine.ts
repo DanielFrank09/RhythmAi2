@@ -265,7 +265,9 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   private getDifficultyMinimum(): number {
     if (this.difficulty === 'hard') return 0.8; // absolute floor for hard
     if (this.difficulty === 'extreme') return 1.05;
-    if (this.difficulty === 'deadly') return 1.15;
+    // Lower deadly minimum so overall scroll speed is reduced slightly
+    // while remaining harder than extreme.
+    if (this.difficulty === 'deadly') return 1.10;
     return 0;
   }
 
@@ -277,7 +279,7 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   private getDifficultyRecommendedMinimum(): number {
     if (this.difficulty === 'hard') return 0.95; // preferred soft floor
     if (this.difficulty === 'extreme') return 1.05;
-    if (this.difficulty === 'deadly') return 1.15;
+    if (this.difficulty === 'deadly') return 1.10;
     return 0;
   }
 
@@ -291,7 +293,9 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   private getDifficultySensitivity(): number {
     if (this.difficulty === 'hard') return 1.25;
     if (this.difficulty === 'extreme') return 1.35;
-    if (this.difficulty === 'deadly') return 1.35;
+    // Slightly reduce deadly sensitivity so loud sections push speed less
+    // aggressively compared to extreme.
+    if (this.difficulty === 'deadly') return 1.30;
     return 1;
   }
 
