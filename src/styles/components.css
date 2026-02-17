@@ -1012,6 +1012,34 @@
   z-index: 1001;
 }
 
+/* Ensure GameOver stat text is fully visible (bright) when video active */
+.game.video-active .game-over {
+  color: #111;
+}
+
+.game.video-active .game-over__title {
+  color: #111 !important;
+  -webkit-text-fill-color: #111 !important;
+  background: none !important;
+}
+
+.game.video-active .game-over__stat-label {
+  color: #444 !important;
+}
+
+.game.video-active .game-over__stat-value {
+  color: #111 !important;
+  opacity: 1 !important;
+}
+
+/* Force HUD scoreboard values to be high-contrast over video */
+.game.video-active .scoreboard__item {
+  color: #fff !important;
+}
+.game.video-active .scoreboard__item--accuracy {
+  color: #fff !important;
+}
+
 .game__ui > * {
   pointer-events: auto;
 }
