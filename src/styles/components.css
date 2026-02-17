@@ -430,6 +430,13 @@
   z-index: 60;
 }
 
+/* Slight vertical nudge so the beat multiplier lines up with the numeric
+   speed value next to it. Tweak pixels if you want it lower/higher. */
+.beat-multiplier-large {
+  display: inline-block;
+  transform: translateY(6px);
+}
+
 .game-speed-indicator {
   text-align: center;
 }
