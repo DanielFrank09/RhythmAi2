@@ -285,7 +285,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           placeholder="Enter PIN"
           value={pin}
           onChange={(e) => setPin(e.target.value)}
-          style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 2, border: '1px solid #0b1220', background: '#ffffff' }}
+          style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 2, border: '1px solid #0b1220', background: '#ffffff', color: '#071124' }}
         />
 
         <div style={{ display: 'flex', gap: 8 }}>
