@@ -400,14 +400,18 @@
 }
 
 /* Game UI: top-controls and combo placement */
+.root-placeholder {}
+
 :root {
-  --top-controls-y: 18px;
+  --top-controls-y: 14px;
 }
 
 .top-controls {
   position: absolute;
   top: var(--top-controls-y);
-  left: 50%;
+  /* Shift the top-controls rightwards from centered so Speed/Multiplier sit
+     more over the playfield's right side as requested by the user. */
+  left: calc(50% + 120px);
   transform: translateX(-50%);
   display: flex;
   align-items: center;
@@ -431,7 +435,9 @@
 .combo-top-wrapper {
   position: absolute;
   top: var(--top-controls-y);
-  left: calc(50% + 200px); /* tweak this offset if needed to sit beside the guitar */
+  /* Place the combo further right of the top-controls so it's beside the
+     guitar but not on top of it (matches annotated arrows). */
+  left: calc(50% + 300px);
   transform: translateY(0);
   z-index: 45;
   pointer-events: none;
