@@ -763,7 +763,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                 <div>
                   {modType === 'speed' && (
                     <div className="flex items-center gap-3">
-                      <input type="range" min={1.1} max={3} step={0.01} value={modValue} onChange={(e) => setModValue(Number(e.target.value))} />
+                      <input type="range" min={1.1} max={10} step={0.01} value={modValue} onChange={(e) => setModValue(Number(e.target.value))} />
                       <div className="text-sm text-gray-300">{modValue.toFixed(2)}x</div>
                     </div>
                   )}
