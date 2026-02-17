@@ -270,8 +270,16 @@ export class BeatmapGenerator {
     const recentAssignedTimes: number[][] = [];
     for (let i = 0; i < this.config.laneCount; i++) recentAssignedTimes.push([]);
 
-    const USAGE_DECAY_SECONDS = 8; // lookback window to penalize repeated usage
-    const usagePenaltyFactor = 0.28; // larger = stronger spread
+    // Tweak usage decay & penalty based on difficulty to reduce spam
+    let USAGE_DECAY_SECONDS = 8; // lookback window to penalize repeated usage
+    let usagePenaltyFactor = 0.28; // larger = stronger spread
+    if (difficulty === 'extreme') {
+      USAGE_DECAY_SECONDS = 10;
+      usagePenaltyFactor = 0.5;
+    } else if (difficulty === 'deadly') {
+      USAGE_DECAY_SECONDS = 12;
+      usagePenaltyFactor = 0.7;
+    }
 
     let notes: BeatmapNote[] = beats.map((beat) => {
       // prune old usages
@@ -306,6 +314,17 @@ export class BeatmapGenerator {
 
     // Post-process to deconflict overly-aligned notes on very hard profiles
     notes = this.deconflictAlignedNotes(notes, profile, rng);
+
+    // Additional pass: limit simultaneous note groups to reduce spam on
+    // extreme/deadly difficulties. We group notes into short time bins and
+    // keep at most `maxAllowed` notes per bin deterministically.
+    const maxSimultaneous = (() => {
+      // Prefer more conservative limits on the hardest difficulties
+      if (difficulty === 'deadly') return Math.max(1, Math.min(profile.maxChordSize, activeLanes - 2));
+      if (difficulty === 'extreme') return Math.max(1, Math.min(profile.maxChordSize, activeLanes - 1));
+      return Math.min(profile.maxChordSize, activeLanes - 1);
+    })();
+    notes = this.limitSimultaneousNotes(notes, maxSimultaneous, 0.09);
 
     onProgress?.(75); // Chord expansion complete
 
@@ -1414,5 +1433,42 @@ export class BeatmapGenerator {
         }
       }
     }
+  }
+
+  /**
+   * Limit the number of simultaneous notes inside short time bins.
+   * Groups notes by rounding to `Math.round(time / window)` and keeps
+   * a deterministic selection of `maxAllowed` notes per group.
+   */
+  private limitSimultaneousNotes(notes: BeatmapNote[], maxAllowed: number, window = 0.09): BeatmapNote[] {
+    if (notes.length === 0 || maxAllowed <= 0) return notes;
+
+    const bins = new Map<number, BeatmapNote[]>();
+    for (const n of notes) {
+      const key = Math.round(n.time / window);
+      const arr = bins.get(key) ?? [];
+      arr.push(n);
+      bins.set(key, arr);
+    }
+
+    const result: BeatmapNote[] = [];
+    for (const group of bins.values()) {
+      if (group.length <= maxAllowed) {
+        result.push(...group);
+        continue;
+      }
+
+      // Deterministic selection: sort by lane then pick evenly-spaced indices
+      group.sort((a, b) => a.lane - b.lane || a.time - b.time);
+      const n = group.length;
+      for (let i = 0; i < maxAllowed; i++) {
+        const idx = Math.floor(i * n / maxAllowed);
+        result.push(group[idx]);
+      }
+    }
+
+    // Keep notes sorted for downstream passes
+    result.sort((a, b) => a.time - b.time || a.lane - b.lane);
+    return result;
   }
 }
