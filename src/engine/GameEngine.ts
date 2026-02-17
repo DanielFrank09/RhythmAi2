@@ -97,6 +97,9 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   // Song time when the game was started (audio time snapshot). Used for grace period.
   private songStartTime: number | null = null;
 
+  // Hysteresis state: when multiplier first fell below the recommended minimum
+  private belowRecommendedSince: number | null = null;
+
   // Fixed timestep accumulator for stable FPS
   private fixedDeltaTime = 1 / 100; // Updated based on targetFPS
   private accumulator = 0;
@@ -223,19 +226,72 @@ export class GameEngine extends EventEmitter<GameEventMap> {
       mult = current.multiplier * (1 - t) + next.multiplier * t;
     }
 
-    // Apply difficulty-specific minimums as a final clamp
-    const minForDiff = this.getDifficultyMinimum();
-    if (minForDiff > 0) mult = Math.max(mult, minForDiff);
+    // Apply sensitivity to upward changes (so positive swings can be stronger)
+    const sensitivity = this.getDifficultySensitivity();
+    if (mult > 1 && sensitivity !== 1) {
+      mult = 1 + (mult - 1) * sensitivity;
+    }
+
+    // Apply difficulty-specific minima with hysteresis for infrequent deep dips.
+    const absMin = this.getDifficultyMinimum(); // absolute minimum allowed
+    const recMin = this.getDifficultyRecommendedMinimum(); // recommended (softer) floor
+
+    if (recMin > absMin) {
+      // Only allow values below the recommended minimum if they've been
+      // sustained for a short period — this reduces rapid, frequent dips.
+      if (mult < recMin) {
+        if (this.belowRecommendedSince === null) this.belowRecommendedSince = songTime;
+        const sustainRequired = this.getDifficultyDipSustain();
+        if (songTime - this.belowRecommendedSince < sustainRequired) {
+          mult = recMin; // hold at recommended floor until sustained
+        } else {
+          mult = Math.max(mult, absMin); // allow deeper dip after sustain
+        }
+      } else {
+        // Above recommended — reset and ensure not below absolute
+        this.belowRecommendedSince = null;
+        mult = Math.max(mult, absMin);
+      }
+    } else {
+      // No special hysteresis — just clamp to absolute minimum
+      if (absMin > 0) mult = Math.max(mult, absMin);
+    }
 
     return mult;
   }
 
   /** Return minimum multiplier enforced by difficulty, or 0 if none. */
   private getDifficultyMinimum(): number {
-    if (this.difficulty === 'hard') return 0.95;
+    if (this.difficulty === 'hard') return 0.8; // absolute floor for hard
     if (this.difficulty === 'extreme') return 1.05;
     if (this.difficulty === 'deadly') return 1.15;
     return 0;
+  }
+
+  /**
+   * Return the recommended minimum multiplier for the difficulty.
+   * The engine will prefer this softer floor and only allow dips to the
+   * absolute minimum after a short sustained period.
+   */
+  private getDifficultyRecommendedMinimum(): number {
+    if (this.difficulty === 'hard') return 0.95; // preferred soft floor
+    if (this.difficulty === 'extreme') return 1.05;
+    if (this.difficulty === 'deadly') return 1.15;
+    return 0;
+  }
+
+  /** How long (seconds) a dip must persist before allowing absolute floor */
+  private getDifficultyDipSustain(): number {
+    if (this.difficulty === 'hard') return 0.8; // require ~0.8s sustained dip
+    return 0.25; // other difficulties: short allow window
+  }
+
+  /** Sensitivity multiplier applied to upward swings (mult > 1). */
+  private getDifficultySensitivity(): number {
+    if (this.difficulty === 'hard') return 1.25;
+    if (this.difficulty === 'extreme') return 1.35;
+    if (this.difficulty === 'deadly') return 1.35;
+    return 1;
   }
 
   /** Update target FPS at runtime. */
