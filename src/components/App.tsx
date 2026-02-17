@@ -969,8 +969,11 @@ export function App() {
       setGameOutcome('win');
       gameOutcomeRef.current = 'win';
       failTriggeredRef.current = false;
-      canvasRef.current.style.opacity = '';
-      canvasRef.current.style.zIndex = '';
+      const canvas = canvasRef.current;
+      if (canvas) {
+        canvas.style.opacity = '';
+        canvas.style.zIndex = '';
+      }
 
     // Remove container class
     const container = canvasRef.current?.parentElement ?? document.body;
