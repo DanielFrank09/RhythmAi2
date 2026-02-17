@@ -45,9 +45,8 @@ export interface GeneratedBeatmap {
   duration: number;
   difficulty: Difficulty;
   laneCount: number;
-  /** Suggested per-song speed multiplier (1.0 = default). Useful for
-   *  adjusting scroll speed or visual pacing for very dense tracks. */
-  suggestedSpeedMultiplier?: number;
+  /** Optional adaptive speed map: time-ordered multiplier changes */
+  speedMap?: Array<{ time: number; multiplier: number }>;
 }
 
 /** Tuning knobs exposed to callers. */
@@ -237,12 +236,6 @@ export class BeatmapGenerator {
 
     onProgress?.(25); // Beat detection complete
 
-    // Suggest a per-song visual speed multiplier based on detected onset
-    // density and tempo. This does NOT change note times — it is a hint
-    // for the renderer/engine to increase scroll speed so notes feel
-    // snappier on very busy songs. Clamp to a conservative upper bound.
-    const suggestedSpeedMultiplier = this.computeSuggestedSpeedMultiplier(detection.beats);
-
     // ── 2. Filter by strength floor ────────────────────────────────────────
     let beats = detection.beats.filter(b => b.strength >= profile.strengthFloor);
 
@@ -346,34 +339,46 @@ export class BeatmapGenerator {
 
     onProgress?.(100); // Complete!
 
+    // Compute adaptive speed map based on local onset density.
+    // We compute beat density in sliding windows and map that to a
+    // multiplier in [0.8, 1.5], with gentle scaling so the multiplier
+    // only moves when density meaningfully deviates from the song average.
+    const speedMap: Array<{ time: number; multiplier: number }> = [];
+    try {
+      const win = 4.0; // 4s analysis window
+      const step = 1.0; // slide every 1s
+      const avgDensity = detection.beats.length / Math.max(1, detection.duration);
+      let lastMult = 1;
+      for (let t = 0; t < detection.duration; t += step) {
+        const count = detection.beats.filter(b => b.time >= t && b.time < t + win).length;
+        const density = count / win; // beats per second
+        const ratio = avgDensity > 0 ? density / avgDensity : 1;
+        // Scale ratio gently: multiplier moves half the percent change from 1
+        let mult = 1 + (ratio - 1) * 0.5;
+        // Clamp to configured allowed range
+        mult = Math.max(0.8, Math.min(1.5, mult));
+        // Only record meaningful changes to avoid jitter
+        if (Math.abs(mult - lastMult) >= 0.03) {
+          speedMap.push({ time: Math.max(0, t), multiplier: Number(mult.toFixed(3)) });
+          lastMult = mult;
+        }
+      }
+      // Ensure start has a base multiplier entry
+      if (speedMap.length === 0 || speedMap[0].time > 0) {
+        speedMap.unshift({ time: 0, multiplier: 1 });
+      }
+    } catch (e) {
+      // non-fatal; fall back to no speed map
+    }
+
     return {
       notes,
       bpm: detection.bpm,
       duration: detection.duration,
       difficulty,
       laneCount: this.config.laneCount,
-      suggestedSpeedMultiplier,
+      speedMap: speedMap.length > 0 ? speedMap : undefined,
     };
-  }
-
-  /** Heuristic: compute a speed multiplier between 1.0 and 1.45.
-   *  Fast/very-dense onset streams get boosted more. Uses median IOI
-   *  (inter-onset interval) as the main signal. Deterministic.
-   */
-  private computeSuggestedSpeedMultiplier(beats: DetectedBeat[]): number {
-    if (!beats || beats.length < 4) return 1;
-    // Build IOI list
-    const iois: number[] = [];
-    for (let i = 1; i < beats.length; i++) iois.push(beats[i].time - beats[i - 1].time);
-    iois.sort((a, b) => a - b);
-    const mid = Math.floor(iois.length / 2);
-    const median = iois.length % 2 === 1 ? iois[mid] : (iois[mid - 1] + iois[mid]) / 2;
-
-    // Tiers chosen conservatively after playtesting: smaller median IOI -> higher multiplier
-    if (median <= 0.18) return 1.45; // very dense -> strong boost
-    if (median <= 0.22) return 1.25; // dense -> noticeable boost
-    if (median <= 0.28) return 1.12; // moderately dense -> small boost
-    return 1.0; // otherwise keep default
   }
 
   // ── Band energy analysis ─────────────────────────────────────────────────

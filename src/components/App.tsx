@@ -209,6 +209,7 @@ export function App() {
 
   const [score, setScore] = useState<ScoreState>({ ...INITIAL_SCORE });
   const [progress, setProgress] = useState(0);
+  const [activeMultiplier, setActiveMultiplier] = useState<number>(1);
   const [lastJudgment, setLastJudgment] = useState<HitJudgment | 'miss' | null>(null);
   const [judgmentKey, setJudgmentKey] = useState(0);
   const [lastPoints, setLastPoints] = useState(0);
@@ -445,6 +446,12 @@ export function App() {
         const p = currentTime / duration;
         progressRef.current = p;
         setProgress(p);
+        // Update active multiplier for HUD (query engine if available)
+        const engine = gameEngineRef.current;
+        if (engine) {
+          const activeMult = engine.getActiveMultiplier(currentTime);
+          setActiveMultiplier(activeMult);
+        }
         // Always spread to create a new reference so React re-renders
         const s = scoreRef.current;
         setScore({ ...s, judgments: { ...s.judgments } });
@@ -591,6 +598,12 @@ export function App() {
 
       // Load beatmap
       gameEngine.loadBeatmap(beatmap.notes);
+      // Provide adaptive speed map if generator produced one
+      if ((beatmap as any).speedMap) {
+        try {
+          gameEngine.setSpeedMap((beatmap as any).speedMap);
+        } catch {}
+      }
 
       // Reset UI
       setScore({ ...INITIAL_SCORE });
@@ -1024,6 +1037,7 @@ export function App() {
             onMusicVolumeChange={handleMusicVolumeChange}
             onSfxVolumeChange={handleSfxVolumeChange}
             onPerfectHitSoundChange={handlePerfectHitSoundChange}
+            activeMultiplier={activeMultiplier}
           />
         )}
         {appState === 'playing' && isPaused && (

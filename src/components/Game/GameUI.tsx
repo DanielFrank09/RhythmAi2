@@ -38,6 +38,7 @@ interface GameUIProps {
   onMusicVolumeChange: (volume: number) => void;
   onSfxVolumeChange: (volume: number) => void;
   onPerfectHitSoundChange: (sound: PerfectHitSound) => void;
+  activeMultiplier?: number;
 }
 
 const HEALTH_BAR_STYLES: Record<GameUIProps['healthBarColor'], { color: string; shadow: string }> = {
@@ -63,7 +64,7 @@ const HEALTH_BAR_STYLES: Record<GameUIProps['healthBarColor'], { color: string; 
   },
 };
 
-export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, healthBarColor, musicVolume, sfxVolume, perfectHitSound, leaderboardRuns, onMusicVolumeChange, onSfxVolumeChange, onPerfectHitSoundChange }) => {
+export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, healthBarColor, musicVolume, sfxVolume, perfectHitSound, leaderboardRuns, onMusicVolumeChange, onSfxVolumeChange, onPerfectHitSoundChange, activeMultiplier = 1 }) => {
   const isSlava = songName.toLowerCase().includes('tel_aviv') || songName.toLowerCase().includes('slava');
   const clampedHealth = Math.max(0, Math.min(1, health));
   const barStyle = HEALTH_BAR_STYLES[healthBarColor];
@@ -101,6 +102,10 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
         )}
       </div>
       <ProgressBar progress={progress} />
+      <div className="game-speed-indicator" aria-hidden={false}>
+        <div className="game-speed-indicator__label">Speed</div>
+        <div className="game-speed-indicator__value">x{activeMultiplier.toFixed(2)}</div>
+      </div>
       <div className="game-volume-controls">
         <div className="game-volume-controls__row">
           <label className="game-volume-controls__label">Music {Math.round(musicVolume * 100)}%</label>

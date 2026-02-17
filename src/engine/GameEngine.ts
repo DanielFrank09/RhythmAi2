@@ -90,6 +90,9 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   // rAF handle
   private rafId: number | null = null;
 
+  // Optional adaptive speed map: sorted by time
+  private speedMap: Array<{ time: number; multiplier: number }> = [];
+
   // Fixed timestep accumulator for stable FPS
   private fixedDeltaTime = 1 / 100; // Updated based on targetFPS
   private accumulator = 0;
@@ -167,6 +170,29 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   /** Scroll speed can be changed at runtime. */
   setScrollSpeed(speed: number): void {
     this.config.scrollSpeed = Math.max(200, Math.min(2000, speed));
+  }
+
+  /** Provide an adaptive speed map (time -> multiplier). */
+  setSpeedMap(map: Array<{ time: number; multiplier: number }>): void {
+    if (!map || map.length === 0) {
+      this.speedMap = [];
+      return;
+    }
+    // Ensure sorted and normalised
+    this.speedMap = [...map].sort((a, b) => a.time - b.time);
+  }
+
+  /** Query active multiplier at given song time. */
+  getActiveMultiplier(songTime: number): number {
+    if (!this.speedMap || this.speedMap.length === 0) return 1;
+    // Find last entry with time <= songTime
+    let result = 1;
+    for (let i = 0; i < this.speedMap.length; i++) {
+      const p = this.speedMap[i];
+      if (p.time <= songTime) result = p.multiplier;
+      else break;
+    }
+    return result;
   }
 
   /** Update target FPS at runtime. */
@@ -621,7 +647,10 @@ export class GameEngine extends EventEmitter<GameEventMap> {
    */
   private updateNotes(songTime: number, prevSongTime: number): void {
     const hitZoneY = this.renderer.getHitZoneY();
-    const { scrollSpeed, hitFadeDuration, missThreshold } = this.config;
+    const baseScrollSpeed = this.config.scrollSpeed;
+    const mult = this.getActiveMultiplier(songTime);
+    const scrollSpeed = baseScrollSpeed * mult;
+    const { hitFadeDuration, missThreshold } = this.config;
 
     // Detect time jumps caused by browser jank.
     // If songTime jumped forward by more than 2× the fixed timestep,
