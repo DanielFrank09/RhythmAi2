@@ -80,19 +80,19 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
       </div>
       <Scoreboard score={score} hideRight />
 
-      {/* Top controls: multiplier, speed, combo — centered horizontally between items */}
+      {/* Top controls: centered area (reserved) and top-right controls for multiplier/speed */}
+      <div className="top-controls" aria-hidden />
 
+      <div className="top-right-controls" aria-hidden>
+        <div className="game-speed-indicator" aria-hidden={false}>
+          <div className="game-speed-indicator__label">Speed</div>
+          <div className="game-speed-indicator__value">x{activeMultiplier.toFixed(2)}</div>
+        </div>
 
-         <div className="top-controls" aria-hidden>
-           <div className="game-speed-indicator" aria-hidden={false}>
-             <div className="game-speed-indicator__label">Speed</div>
-             <div className="game-speed-indicator__value">x{activeMultiplier.toFixed(2)}</div>
-           </div>
-
-           <div className={`beat-multiplier-large ${score.multiplier >= 6 ? 'max-multiplier' : ''}`}>
-             ×{score.multiplier}
-           </div>
-         </div>
+        <div className={`beat-multiplier-large ${score.multiplier >= 6 ? 'max-multiplier' : ''}`}>
+          ×{score.multiplier}
+        </div>
+      </div>
 
          {/* Place combo display near the guitar/highway (center-right of playfield).
              Render in an absolutely positioned wrapper so it shares the same Y

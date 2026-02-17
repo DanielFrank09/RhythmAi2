@@ -419,6 +419,17 @@
   z-index: 40;
 }
 
+/* Top-right container for beat multiplier and speed (no overlap) */
+.top-right-controls {
+  position: absolute;
+  top: var(--top-controls-y);
+  right: 28px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  z-index: 60;
+}
+
 .game-speed-indicator {
   text-align: center;
 }
