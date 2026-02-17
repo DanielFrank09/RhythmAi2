@@ -94,8 +94,13 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
            </div>
          </div>
 
-         {/* Place combo display near the guitar/highway (center-right of playfield) */}
-         <ComboDisplay combo={score.combo} />
+         {/* Place combo display near the guitar/highway (center-right of playfield).
+             Render in an absolutely positioned wrapper so it shares the same Y
+             axis as the top-controls (speed HUD) but sits just to the right of
+             the playfield/guitar rather than on top of it. */}
+         <div className="combo-top-wrapper" aria-hidden>
+           <ComboDisplay combo={score.combo} centered={false} />
+         </div>
       <HitFeedback 
         key={judgmentKey} 
         judgment={lastJudgment} 
