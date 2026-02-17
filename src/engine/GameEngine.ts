@@ -24,7 +24,7 @@
 
 import { EventEmitter } from '../audio/EventEmitter';
 import type { AudioEngine } from '../audio/AudioEngine';
-import type { BeatmapNote } from '../beatmap/BeatmapGenerator';
+import type { BeatmapNote, Difficulty } from '../beatmap/BeatmapGenerator';
 import { CanvasRenderer } from './CanvasRenderer';
 import { InputManager, type InputEvent } from './InputManager';
 import { ScoreEngine } from './ScoreEngine';
@@ -92,6 +92,8 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
   // Optional adaptive speed map: sorted by time
   private speedMap: Array<{ time: number; multiplier: number }> = [];
+  // Difficulty (optional) to apply difficulty-specific constraints
+  private difficulty: Difficulty | null = null;
 
   // Fixed timestep accumulator for stable FPS
   private fixedDeltaTime = 1 / 100; // Updated based on targetFPS
@@ -182,17 +184,37 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     this.speedMap = [...map].sort((a, b) => a.time - b.time);
   }
 
+  /** Set current difficulty so multiplier rules can be applied. */
+  setDifficulty(d: Difficulty | null): void {
+    this.difficulty = d;
+  }
+
   /** Query active multiplier at given song time. */
   getActiveMultiplier(songTime: number): number {
     if (!this.speedMap || this.speedMap.length === 0) return 1;
-    // Find last entry with time <= songTime
-    let result = 1;
-    for (let i = 0; i < this.speedMap.length; i++) {
-      const p = this.speedMap[i];
-      if (p.time <= songTime) result = p.multiplier;
-      else break;
+    // Find the interval containing songTime
+    let idx = 0;
+    while (idx < this.speedMap.length - 1 && this.speedMap[idx + 1].time <= songTime) idx++;
+
+    const current = this.speedMap[idx];
+    const next = this.speedMap[idx + 1];
+
+    // If there's a next point, linearly interpolate for smooth transitions
+    let mult = current.multiplier;
+    if (next) {
+      const span = next.time - current.time;
+      const t = span > 0 ? Math.max(0, Math.min(1, (songTime - current.time) / span)) : 0;
+      mult = current.multiplier * (1 - t) + next.multiplier * t;
     }
-    return result;
+
+    // Apply difficulty-specific minimums
+    if (this.difficulty === 'extreme') {
+      mult = Math.max(mult, 1.05);
+    } else if (this.difficulty === 'deadly') {
+      mult = Math.max(mult, 1.15);
+    }
+
+    return mult;
   }
 
   /** Update target FPS at runtime. */

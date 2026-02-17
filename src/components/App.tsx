@@ -583,6 +583,8 @@ export function App() {
       const gameEngine = createGameEngine(audioEngine);
       if (!gameEngine) throw new Error('Canvas not available');
       gameEngineRef.current = gameEngine;
+      // Inform engine of chosen difficulty so it can apply multiplier rules
+      try { gameEngine.setDifficulty(difficulty); } catch {}
       // Adjust scroll speed according to difficulty (relative to medium)
       try {
         const base = gameEngine.getConfig().scrollSpeed ?? 800;
@@ -681,6 +683,8 @@ export function App() {
       gameEngine.setMissDipEnabled(missDipEnabled);
       gameEngine.setGhostKeyEnabled(ghostKeyEnabled);
 
+      // Inform engine of difficulty and load beatmap
+      try { gameEngine.setDifficulty(current.difficulty); } catch {}
       // Load beatmap
       gameEngine.loadBeatmap(current.beatmap.notes);
       // Provide adaptive speed map if present and set HUD initial multiplier
