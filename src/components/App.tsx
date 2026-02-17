@@ -26,7 +26,6 @@ const TRACK_END_FORCE_FINISH_DELAY_MS = 450;
 
 // Reward config: base coins per difficulty
 const BASE_REWARD_BY_DIFFICULTY: Record<Difficulty, number> = {
-  auto: 0,
   easy: 10,
   medium: 25,
   hard: 50,
@@ -36,7 +35,6 @@ const BASE_REWARD_BY_DIFFICULTY: Record<Difficulty, number> = {
 
 // Scroll speed multipliers relative to MEDIUM difficulty
 const SCROLL_MULTIPLIER_BY_DIFFICULTY: Record<Difficulty, number> = {
-  auto: 1.0,
   easy: 1.0,
   medium: 1.0,
   hard: 1.2,
@@ -236,6 +234,7 @@ export function App() {
   const gameOutcomeRef = useRef<GameOutcome>('win');
   const failTriggeredRef = useRef(false);
   const currentSongRef = useRef<{ file: File; difficulty: Difficulty; beatmap: GeneratedBeatmap; songId: string; songName: string } | null>(null);
+  const currentModsRef = useRef<{ auto?: boolean; speedMod?: number } | null>(null);
   const currentSongMetaRef = useRef<{ songId: string; songName: string } | null>(null);
   const uiIntervalRef = useRef<number | null>(null);
   const lastPlayerInputAtRef = useRef<number>(performance.now());
@@ -347,7 +346,9 @@ export function App() {
       const meta = currentSongMetaRef.current;
       const activeDifficulty = currentSongRef.current?.difficulty;
       // Update best record and wins/losses for this song/difficulty (ignore builder tests)
-      if (!isBuilderTest && meta && activeDifficulty) {
+      // If mods were active for this run, skip counting wins/losses and awarding coins
+      const modsActive = currentModsRef.current && (currentModsRef.current.auto === true || typeof currentModsRef.current.speedMod === 'number');
+      if (!isBuilderTest && meta && activeDifficulty && !modsActive) {
         setSongBestRecords((prev) => {
           const existing = prev[meta.songId];
           const existingForDifficulty = existing?.byDifficulty?.[activeDifficulty];
@@ -535,7 +536,7 @@ export function App() {
   }, []);
 
   // ── Start Game ─────────────────────────────────────────────────────────
-  const handleStartGame = useCallback(async (file: File, difficulty: Difficulty, songId: string, songName: string, playbackRate = 1) => {
+  const handleStartGame = useCallback(async (file: File, difficulty: Difficulty, songId: string, songName: string, playbackRate = 1, mods?: { auto?: boolean; speedMod?: number }) => {
     try {
       setIsLoadingBeatmap(true);
       setBeatmapProgress(0);
@@ -574,6 +575,7 @@ export function App() {
 
       // Store for restart
       currentSongRef.current = { file, difficulty, beatmap, songId, songName };
+      currentModsRef.current = mods ?? null;
 
       // Dispose old game engine if any
       gameEngineRef.current?.dispose();
@@ -584,6 +586,8 @@ export function App() {
       gameEngineRef.current = gameEngine;
       // Inform engine of chosen difficulty so it can apply multiplier rules
       try { gameEngine.setDifficulty(difficulty); } catch {}
+      // If autoplay mod is requested, enable it on the engine
+      try { gameEngine.setAutoPlay(Boolean(mods?.auto)); } catch {}
       // Adjust scroll speed according to difficulty (relative to medium)
       try {
         const base = gameEngine.getConfig().scrollSpeed ?? 800;

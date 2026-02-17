@@ -126,7 +126,6 @@ const TAB_OPTIONS: { id: SongTab; label: string }[] = [
 ];
 
 const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
-  { value: 'auto', label: 'Auto🤖', color: 'bg-gray-700 hover:bg-gray-600' },
   { value: 'easy', label: 'Easy', color: 'bg-green-500 hover:bg-green-400' },
   { value: 'medium', label: 'Medium', color: 'bg-orange-500 hover:bg-orange-400' },
   { value: 'hard', label: 'Hard', color: 'bg-red-500 hover:bg-red-400' },
@@ -136,7 +135,7 @@ const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
 
 /* ── Props ────────────────────────────────────────────────────────────── */
 interface SongSelectProps {
-  onStartGame: (file: File, difficulty: Difficulty, songId: string, songName: string, playbackRate?: number) => void;
+  onStartGame: (file: File, difficulty: Difficulty, songId: string, songName: string, playbackRate?: number, mods?: { auto?: boolean; speedMod?: number }) => void;
   onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string) => void;
   onEditBuiltMap?: (mapData: BuiltMapData) => void;
   menuLightMode?: boolean;
@@ -156,7 +155,6 @@ function fileNameToTitle(fileName: string): string {
 }
 
 const DIFFICULTY_RANK: Record<Difficulty, number> = {
-  auto: 0,
   easy: 1,
   medium: 2,
   hard: 3,
@@ -180,7 +178,6 @@ function getHardestClearedDifficulty(
 }
 
 const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
-  auto: 'bg-gray-700 text-white',
   easy: 'bg-green-500 text-white',
   medium: 'bg-orange-500 text-white',
   hard: 'bg-red-500 text-white',
@@ -205,8 +202,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const [showMods, setShowMods] = useState(false);
   const [modType, setModType] = useState<'none' | 'speed' | 'slow'>('none');
   const [modValue, setModValue] = useState<number>(1);
-  // When `Auto🤖` is selected, choose which base difficulty Auto should emulate
-  const [autoBaseDifficulty, setAutoBaseDifficulty] = useState<Difficulty>('easy');
+  // Auto mod toggle: when enabled, the engine will auto-play this song
+  const [autoModEnabled, setAutoModEnabled] = useState<boolean>(false);
 
   // Load personal songs from IndexedDB on mount
   useEffect(() => {
@@ -406,13 +403,16 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
     if (!selectedDifficulty) return;
 
-    // Resolve `auto` to the chosen base difficulty for generation and engine rules
-    const actualDifficulty: Difficulty = selectedDifficulty === 'auto' ? autoBaseDifficulty : selectedDifficulty;
+    // Determine playback rate and mods object
+    const rate = modType === 'none' ? 1 : modValue;
+    const mods = {
+      auto: autoModEnabled,
+      speedMod: modType === 'speed' ? modValue : undefined,
+    } as const;
 
     // Handle personal songs with File objects
     if (selectedSong.file) {
-      const rate = modType === 'none' ? 1 : modValue;
-      onStartGame(selectedSong.file, actualDifficulty, selectedSong.id, selectedSong.name, rate);
+      onStartGame(selectedSong.file, selectedDifficulty, selectedSong.id, selectedSong.name, rate, mods);
       return;
     }
 
@@ -426,13 +426,12 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         }
         const blob = await response.blob();
         const file = new File([blob], selectedSong.path.split('/').pop() ?? 'song.mp3', { type: blob.type || 'audio/mpeg' });
-        const rate = modType === 'none' ? 1 : modValue;
-        onStartGame(file, actualDifficulty, selectedSong.id, selectedSong.name, rate);
+        onStartGame(file, selectedDifficulty, selectedSong.id, selectedSong.name, rate, mods);
       } catch (error) {
         console.error('Error loading song:', error);
       }
     }
-  }, [onStartGame, onStartBuiltMap, selectedDifficulty, selectedSong, selectedIsBuilt, builtNotesLookup]);
+  }, [onStartGame, onStartBuiltMap, selectedDifficulty, selectedSong, selectedIsBuilt, builtNotesLookup, autoModEnabled, modType, modValue]);
 
   const handleRenamePersonalSong = useCallback((songId: string) => {
     setPersonalSongs((prev) => {
@@ -749,6 +748,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             {showMods && (
               <div className="mb-4 rounded-md border border-gray-600 bg-game-panel p-3">
                 <div className="mb-2 text-sm text-gray-300 font-semibold">Mods</div>
+                <div className="flex items-center gap-3 mb-3">
+                  <label className="text-sm text-gray-200">Auto🤖</label>
+                  <input type="checkbox" checked={autoModEnabled} onChange={() => setAutoModEnabled((s) => !s)} />
+                </div>
                 <div className="flex items-center gap-3 mb-2">
                   <label className="text-sm text-gray-200">None</label>
                   <input type="radio" name="mod" checked={modType === 'none'} onChange={() => { setModType('none'); setModValue(1); }} />

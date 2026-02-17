@@ -94,6 +94,8 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   private speedMap: Array<{ time: number; multiplier: number }> = [];
   // Difficulty (optional) to apply difficulty-specific constraints
   private difficulty: Difficulty | null = null;
+  /** Whether autoplay (bot) is enabled via mods. */
+  private autoplayEnabled: boolean = false;
   // Song time when the game was started (audio time snapshot). Used for grace period.
   private songStartTime: number | null = null;
 
@@ -522,10 +524,10 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     // 1. Spawn upcoming notes
     this.spawnNotes(songTime);
 
-    // 2. Auto-play support: if difficulty is set to 'auto', the engine will
-    // automatically hit notes with perfect timing and handle holds. Otherwise
-    // process real player input normally.
-    if (this.difficulty === 'auto') {
+    // 2. Auto-play support: if autoplay has been enabled as a mod, the engine
+    // will automatically hit notes with perfect timing and handle holds.
+    // Otherwise process real player input normally.
+    if (this.autoplayEnabled) {
       this.processAutoPlay(songTime);
     } else {
       const inputs = this.input.consumeQueue();
@@ -537,6 +539,11 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
     // 4. Check game-over condition
     this.checkGameOver(songTime);
+  }
+
+  /** Enable or disable autoplay (used when Auto is selected as a mod). */
+  setAutoPlay(enabled: boolean): void {
+    this.autoplayEnabled = !!enabled;
   }
 
   /**
