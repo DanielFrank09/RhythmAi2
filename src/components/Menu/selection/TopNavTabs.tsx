@@ -12,6 +12,7 @@ const TAB_OPTIONS: Array<{ id: NavigationTab; label: string }> = [
   { id: 'rhythm-ai', label: 'Rhythm AI' },
   { id: 'youtube', label: 'YouTube' },
   { id: 'yt-mp3', label: 'YouTube to MP3' },
+  { id: 'multiplayer', label: 'Multiplayer' },
 ];
 
 export function TopNavTabs({ activeTab, onTabChange }: TopNavTabsProps) {

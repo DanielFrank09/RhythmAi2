@@ -4,7 +4,7 @@ import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuild
 // MultiplayerLobby temporarily unused — multiplayer tab shows "Under Development"
 import ShopModal from './ShopModal';
 import { AudioEngine } from '../../audio/AudioEngine';
-import MultiplayerLobby from './MultiplayerLobby';
+// MultiplayerLobby is no longer rendered as an overlay; show in-tab UI instead
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
 type SongTab = 'builtin' | 'personal' | 'youtube' | 'yt-mp3' | 'multiplayer';
@@ -201,7 +201,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const [demoPlayingSongId, setDemoPlayingSongId] = useState<string | null>(null);
   const [showShop, setShowShop] = useState(false);
   const [showMods, setShowMods] = useState(false);
-  const [showMultiplayer, setShowMultiplayer] = useState(false);
   const [modType, setModType] = useState<'none' | 'speed' | 'slow'>('none');
   const [modValue, setModValue] = useState<number>(1);
   // Auto mod toggle: when enabled, the engine will auto-play this song
@@ -572,13 +571,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             </button>
           )}
 
-          <button
-            onClick={() => setShowMultiplayer(true)}
-            className="rounded-md border border-teal-500 bg-teal-500/10 px-3 py-1.5 text-sm font-semibold text-teal-400 transition hover:bg-teal-500/20 hover:text-teal-300"
-          >
-            🌐 Multiplayer
-          </button>
-
           {onOpenSettings && (
             <button
               onClick={onOpenSettings}
@@ -589,10 +581,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           )}
         </div>
       </nav>
-
-        {showMultiplayer && (
-          <MultiplayerLobby onClose={() => setShowMultiplayer(false)} />
-        )}
 
       <div
         onDragOver={handleDragOver}
@@ -617,6 +605,37 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           {activeTab === 'youtube' ? (
             <div className="flex items-center justify-center h-full min-h-[400px]">
               <p className="text-xl text-yellow-400 font-bold">Under Construction ⚠️</p>
+            </div>
+          ) : activeTab === 'multiplayer' ? (
+            <div className="flex items-center justify-center h-full min-h-[400px]">
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
+                <button
+                  className="btn"
+                  style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 4 }}
+                >
+                  Host
+                </button>
+
+                <input
+                  placeholder="Enter PIN"
+                  style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 2, border: '1px solid #0b1220', background: '#ffffff' }}
+                />
+
+                <button
+                  className="builder-close-btn"
+                  onClick={() => setActiveTab('builtin')}
+                  style={{ marginTop: -8 }}
+                >
+                  Close
+                </button>
+
+                <button
+                  className="btn"
+                  style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 4 }}
+                >
+                  Join
+                </button>
+              </div>
             </div>
           ) : activeTab === 'yt-mp3' ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[400px] text-center">
