@@ -992,6 +992,26 @@
   flex-direction: column;
 }
 
+/* When a video background is active, ensure UI panels are fully opaque
+   and stack above the canvas so they remain readable. */
+.game.video-active .game__ui {
+  z-index: 999;
+}
+
+.game.video-active .game-over {
+  background: rgba(10, 10, 15, 1) !important;
+  z-index: 1000;
+}
+
+.game.video-active .game-over__stats {
+  background: var(--color-bg-secondary);
+}
+
+.game.video-active .scoreboard {
+  background: linear-gradient(180deg, rgba(10,10,15,1) 0%, rgba(10,10,15,1) 100%);
+  z-index: 1001;
+}
+
 .game__ui > * {
   pointer-events: auto;
 }

@@ -613,6 +613,8 @@ export function App() {
           videoEl.style.pointerEvents = 'none';
           const container = canvasRef.current?.parentElement ?? document.body;
           container.insertBefore(videoEl, canvasRef.current ?? null);
+          // Mark container so CSS can adapt for video backgrounds
+          try { container.classList.add('video-active'); } catch {}
           backgroundVideoRef.current = videoEl;
           // Make canvas slightly translucent so video is visible beneath
           if (canvasRef.current) {
@@ -967,9 +969,12 @@ export function App() {
       setGameOutcome('win');
       gameOutcomeRef.current = 'win';
       failTriggeredRef.current = false;
-      setIsPaused(false);
-      setAppState('loading');
+      canvasRef.current.style.opacity = '';
+      canvasRef.current.style.zIndex = '';
 
+    // Remove container class
+    const container = canvasRef.current?.parentElement ?? document.body;
+    try { container.classList.remove('video-active'); } catch {}
       if (!audioEngineRef.current) {
         audioEngineRef.current = new AudioEngine({ audioOffset: 0, volume: musicVolume });
       }
