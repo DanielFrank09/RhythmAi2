@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { AudioEngine } from '../audio/AudioEngine';
 import { AudioEngineEvent } from '../audio/types';
 import { BeatmapGenerator, type Difficulty, type GeneratedBeatmap } from '../beatmap/BeatmapGenerator';
-import { GameEngine, GameEvent, GameState, TargetFPS, type ScoreState, HitJudgment, type PerfectHitSound } from '../engine/GameEngine';
+import { GameEngine, GameEvent, GameState, TargetFPS, type ScoreState, HitJudgment } from '../engine/GameEngine';
 import { getRank } from '../engine/RankSystem';
 import { SongSelect } from './Menu/SongSelect';
 import { Settings } from './Menu/Settings';
@@ -177,10 +177,7 @@ export function App() {
     const saved = localStorage.getItem('keyBindings');
     return saved ? JSON.parse(saved) : ['d', 'f', 'j', 'k'];
   });
-  const [perfectHitSound, setPerfectHitSound] = useState<PerfectHitSound>(() => {
-    const saved = localStorage.getItem('perfectHitSound');
-    return (saved as PerfectHitSound) || 'bass';
-  });
+  
   const [missDipEnabled, setMissDipEnabled] = useState<boolean>(() => {
     const saved = localStorage.getItem('missDipEnabled');
     return saved ? JSON.parse(saved) : true;
@@ -782,10 +779,7 @@ export function App() {
   const handleOpenSettings = useCallback(() => setShowSettings(true), []);
   const handleCloseSettings = useCallback(() => setShowSettings(false), []);
 
-  const handlePerfectHitSoundChange = useCallback((sound: PerfectHitSound) => {
-    setPerfectHitSound(sound);
-    localStorage.setItem('perfectHitSound', sound);
-  }, []);
+  // perfect hit sounds removed — no handler needed
 
   const handleMissDipEnabledChange = useCallback((enabled: boolean) => {
     setMissDipEnabled(enabled);
@@ -1052,12 +1046,8 @@ export function App() {
             songName={currentSongName}
             healthBarColor={healthBarColor}
             musicVolume={musicVolume}
-            sfxVolume={sfxVolume}
-            perfectHitSound={perfectHitSound}
             leaderboardRuns={leaderboardRuns}
             onMusicVolumeChange={handleMusicVolumeChange}
-            onSfxVolumeChange={handleSfxVolumeChange}
-            onPerfectHitSoundChange={handlePerfectHitSoundChange}
             activeMultiplier={activeMultiplier}
           />
         )}
@@ -1106,8 +1096,6 @@ export function App() {
           onMusicVolumeChange={handleMusicVolumeChange}
           sfxVolume={sfxVolume}
           onSfxVolumeChange={handleSfxVolumeChange}
-          perfectHitSound={perfectHitSound}
-          onPerfectHitSoundChange={handlePerfectHitSoundChange}
           missDipEnabled={missDipEnabled}
           onMissDipEnabledChange={handleMissDipEnabledChange}
           ghostKeyEnabled={ghostKeyEnabled}

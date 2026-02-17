@@ -1,14 +1,5 @@
 import React, { memo, useState } from 'react';
-import { TargetFPS, type PerfectHitSound } from '../../engine/GameEngine';
-
-const PERFECT_HIT_SOUND_OPTIONS: Array<{ value: PerfectHitSound; label: string }> = [
-  { value: 'bass', label: 'Bass Punch' },
-  { value: 'guitar', label: 'Guitar Pluck' },
-  { value: 'drum', label: 'Drum Hit' },
-  { value: 'trumpet', label: 'Trumpet Stab' },
-  { value: 'synth', label: 'Synth Pop' },
-  { value: 'piano', label: 'Piano Key' },
-];
+import { TargetFPS } from '../../engine/GameEngine';
 
 const HEALTH_BAR_COLOR_OPTIONS: Array<{
   value: 'green' | 'red' | 'blue' | 'yellow' | 'white';
@@ -30,8 +21,6 @@ interface SettingsProps {
   onMusicVolumeChange: (volume: number) => void;
   sfxVolume: number;
   onSfxVolumeChange: (volume: number) => void;
-  perfectHitSound: PerfectHitSound;
-  onPerfectHitSoundChange: (sound: PerfectHitSound) => void;
   missDipEnabled: boolean;
   onMissDipEnabledChange: (enabled: boolean) => void;
   ghostKeyEnabled: boolean;
@@ -54,7 +43,7 @@ interface SettingsProps {
  * - 100 FPS: Balanced performance and precision (recommended)
  * - 144 FPS: Maximum precision for high-refresh displays
  */
-export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, perfectHitSound, onPerfectHitSoundChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, healthBarColor, onHealthBarColorChange, menuLightMode, onMenuLightModeChange, backtickRetryEnabled, onBacktickRetryChange, onClose }) => {
+export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, healthBarColor, onHealthBarColorChange, menuLightMode, onMenuLightModeChange, backtickRetryEnabled, onBacktickRetryChange, onClose }) => {
   const [editingLane, setEditingLane] = useState<number | null>(null);
   
   const fpsOptions = [
@@ -177,19 +166,7 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
               <div className="settings__audio-value">{Math.round(sfxVolume * 100)}%</div>
             </div>
 
-            <div className="settings__audio-row">
-              <div className="settings__audio-label">Perfect Hit Sound</div>
-              <select
-                className="settings__audio-select"
-                value={perfectHitSound}
-                onChange={(e) => onPerfectHitSoundChange(e.target.value as PerfectHitSound)}
-              >
-                {PERFECT_HIT_SOUND_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-              <div className="settings__audio-value" />
-            </div>
+            {/* Perfect-hit sound selection removed */}
 
             <div className="settings__audio-row">
               <div className="settings__audio-label">Miss Volume Dip</div>

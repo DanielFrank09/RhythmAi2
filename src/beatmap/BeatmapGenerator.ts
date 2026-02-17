@@ -129,7 +129,8 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.16,
     holdFraction: 0.7,
     minSustainDuration: 0.35,
-    strengthSensitivity: 0.6,
+    // Slightly increased sensitivity so loud/energetic sections push speed upward more
+    strengthSensitivity: 0.7,
   },
   extreme: {
     sensitivity: 0.75,
@@ -415,22 +416,36 @@ export class BeatmapGenerator {
         const density = count / win; // beats per second
         const ratio = avgDensity > 0 ? density / avgDensity : 1;
 
-        // Base multiplier from density: scale gently so it isn't too jumpy
-        let mult = 1 + (ratio - 1) * 0.5;
+        // Base multiplier from density. For `hard` we bias upward more strongly
+        // so energetic/dense sections push toward higher multipliers (e.g., 1.25)
+        const densityScale = difficulty === 'hard' ? 0.9 : 0.5;
+        let mult = 1 + (ratio - 1) * densityScale;
 
-        // Compute local average strength and add a small boost if local beats
-        // are louder than the song-wide average. This makes speed react to
-        // energetic sections as well as dense sections.
+        // Compute local average strength and add a boost if local beats are louder
+        // than the song-wide average. On `hard` this influence is slightly stronger.
         const localAvgStrength = windowBeats.length > 0
           ? windowBeats.reduce((s, b) => s + (b.strength ?? 0), 0) / windowBeats.length
           : 0;
         const strengthDelta = localAvgStrength - globalAvgStrength;
-        const strengthBoost = strengthDelta * strengthSensitivity; // could be negative
+        const strengthBoost = strengthDelta * strengthSensitivity * (difficulty === 'hard' ? 1.2 : 1);
 
         mult = mult + strengthBoost;
 
-        // Clamp to configured allowed range
-        mult = Math.max(0.8, Math.min(1.5, mult));
+        // Clamping strategy: on `hard` prefer to keep multiplier near/above 0.95
+        // and only allow deeper dips to 0.85 when both density and strength
+        // indicate a true low-energy section (i.e. we're "certain").
+        let minClamp = 0.8;
+        if (difficulty === 'hard') {
+          // soft floor most of the time
+          minClamp = 0.95;
+          // allow deep dip to 0.85 only when window density is very low AND
+          // local average strength is notably below the global average
+          const allowDeepDip = ratio < 0.6 && strengthDelta < -0.12;
+          if (allowDeepDip) minClamp = 0.85;
+        }
+
+        // Clamp to allowed range with the dynamic lower bound
+        mult = Math.max(minClamp, Math.min(1.5, mult));
 
         // Only record meaningful changes to avoid jitter
         if (Math.abs(mult - lastMult) >= 0.03) {

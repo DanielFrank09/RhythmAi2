@@ -7,16 +7,8 @@ import { ProgressBar } from './ProgressBar';
 import { HitFeedback } from './HitFeedback';
 import { SlavaSongEffects } from './SlavaSongEffects';
 import type { HitJudgment } from '../../engine/types';
-import type { PerfectHitSound } from '../../engine/GameEngine';
 import { ComboDisplay } from './ComboDisplay'; // Ensure ComboDisplay is imported for use
 
-const PERFECT_HIT_SOUND_OPTIONS: Array<{ value: PerfectHitSound; label: string }> = [
-  { value: 'bass', label: 'Bass Punch' },
-  { value: 'guitar', label: 'Guitar Pluck' },
-  { value: 'drum', label: 'Drum Hit' },
-  { value: 'trumpet', label: 'Trumpet Stab' },
-  { value: 'synth', label: 'Synth Pop' },
-];
 
 interface GameUIProps {
   score: ScoreState;
@@ -29,8 +21,6 @@ interface GameUIProps {
   songName: string;
   healthBarColor: 'green' | 'red' | 'blue' | 'yellow' | 'white';
   musicVolume: number;
-  sfxVolume: number;
-  perfectHitSound: PerfectHitSound;
   leaderboardRuns: Array<{
     score: number;
     accuracy: number;
@@ -38,8 +28,6 @@ interface GameUIProps {
     playedAt: number;
   }>;
   onMusicVolumeChange: (volume: number) => void;
-  onSfxVolumeChange: (volume: number) => void;
-  onPerfectHitSoundChange: (sound: PerfectHitSound) => void;
   activeMultiplier?: number;
 }
 
@@ -66,7 +54,7 @@ const HEALTH_BAR_STYLES: Record<GameUIProps['healthBarColor'], { color: string; 
   },
 };
 
-export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, healthBarColor, musicVolume, sfxVolume, perfectHitSound, leaderboardRuns, onMusicVolumeChange, onSfxVolumeChange, onPerfectHitSoundChange, activeMultiplier = 1 }) => {
+export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, healthBarColor, musicVolume, leaderboardRuns, onMusicVolumeChange, activeMultiplier = 1 }) => {
   const isSlava = songName.toLowerCase().includes('tel_aviv') || songName.toLowerCase().includes('slava');
   const clampedHealth = Math.max(0, Math.min(1, health));
   const barStyle = HEALTH_BAR_STYLES[healthBarColor];
@@ -138,30 +126,6 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
             value={musicVolume}
             onChange={(e) => onMusicVolumeChange(Number(e.target.value))}
           />
-        </div>
-        <div className="game-volume-controls__row">
-          <label className="game-volume-controls__label">Perfect Beat {Math.round(sfxVolume * 100)}%</label>
-          <input
-            className="game-volume-controls__slider"
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={sfxVolume}
-            onChange={(e) => onSfxVolumeChange(Number(e.target.value))}
-          />
-        </div>
-        <div className="game-volume-controls__row">
-          <label className="game-volume-controls__label">Perfect Hit Sound</label>
-          <select
-            className="game-volume-controls__select"
-            value={perfectHitSound}
-            onChange={(e) => onPerfectHitSoundChange(e.target.value as PerfectHitSound)}
-          >
-            {PERFECT_HIT_SOUND_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
         </div>
       </div>
       {isSlava && (

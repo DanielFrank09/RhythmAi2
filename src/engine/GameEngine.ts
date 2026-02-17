@@ -45,7 +45,7 @@ import {
 // Re-export types so consumers can import from GameEngine directly
 export { GameState, GameEvent, HitJudgment, TargetFPS, type ScoreState };
 
-export type PerfectHitSound = 'bass' | 'guitar' | 'drum' | 'trumpet' | 'synth' | 'piano';
+// PerfectHitSound type removed — perfect-hit instrument selection deprecated
 
 // ── Default config ───────────────────────────────────────────────────────────
 
@@ -121,8 +121,7 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   private sfxGain: GainNode | null = null;
   /** Current SFX volume (0..1). */
   private sfxVolume = 0.8;
-  /** Selected sound preset for perfect hits. */
-  private perfectHitSound: PerfectHitSound = 'bass';
+  // Instrument selection for perfect hits removed.
   /** Volume dip timeout handle for miss effect. */
   private missDipTimeout: ReturnType<typeof setTimeout> | null = null;
   /** Whether miss volume dip feedback is enabled. */
@@ -361,13 +360,6 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     return this.sfxVolume;
   }
 
-  setPerfectHitSound(sound: PerfectHitSound): void {
-    this.perfectHitSound = sound;
-  }
-
-  getPerfectHitSound(): PerfectHitSound {
-    return this.perfectHitSound;
-  }
 
   /** Trigger canvas resize (call when canvas becomes visible). */
   resize(): void {
@@ -968,257 +960,22 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     }
 
     const now = ctx.currentTime;
-
-    if (judgment === HitJudgment.PERFECT) {
-      switch (this.perfectHitSound) {
-        case 'guitar':
-          this.playPerfectGuitar(ctx, now);
-          break;
-        case 'drum':
-          this.playPerfectDrum(ctx, now);
-          break;
-        case 'trumpet':
-          this.playPerfectTrumpet(ctx, now);
-          break;
-        case 'synth':
-          this.playPerfectSynth(ctx, now);
-          break;
-        case 'piano':
-          this.playPerfectPiano(ctx, now);
-          break;
-        case 'bass':
-        default:
-          this.playPerfectBass(ctx, now);
-          break;
-      }
-    } else {
-      // ── GOOD: Lighter single thump ──
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(80, now);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0, now);
-      gain.gain.linearRampToValueAtTime(0.12, now + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-      osc.connect(gain);
-      gain.connect(this.sfxGain!);
-      osc.start(now);
-      osc.stop(now + 0.1);
-    }
+    // Play a simple short thump; vary pitch slightly by judgment to avoid
+    // an unused parameter and give subtle feedback weight.
+    const baseFreq = judgment === HitJudgment.PERFECT ? 96 : judgment === HitJudgment.GOOD ? 76 : 68;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.12, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(gain);
+    gain.connect(this.sfxGain!);
+    osc.start(now);
+    osc.stop(now + 0.1);
   }
-
-  private playPerfectBass(ctx: AudioContext, now: number): void {
-    const sub = ctx.createOscillator();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(40, now);
-    sub.frequency.exponentialRampToValueAtTime(25, now + 0.12);
-    const subGain = ctx.createGain();
-    subGain.gain.setValueAtTime(0, now);
-    subGain.gain.linearRampToValueAtTime(0.50, now + 0.008);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    sub.connect(subGain);
-    subGain.connect(this.sfxGain!);
-    sub.start(now);
-    sub.stop(now + 0.15);
-
-    const mid = ctx.createOscillator();
-    mid.type = 'triangle';
-    mid.frequency.setValueAtTime(80, now);
-    mid.frequency.exponentialRampToValueAtTime(50, now + 0.08);
-    const midGain = ctx.createGain();
-    midGain.gain.setValueAtTime(0, now);
-    midGain.gain.linearRampToValueAtTime(0.36, now + 0.005);
-    midGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    mid.connect(midGain);
-    midGain.connect(this.sfxGain!);
-    mid.start(now);
-    mid.stop(now + 0.12);
-
-    const click = ctx.createOscillator();
-    click.type = 'square';
-    click.frequency.setValueAtTime(200, now);
-    click.frequency.exponentialRampToValueAtTime(60, now + 0.03);
-    const clickGain = ctx.createGain();
-    clickGain.gain.setValueAtTime(0, now);
-    clickGain.gain.linearRampToValueAtTime(0.18, now + 0.003);
-    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-    click.connect(clickGain);
-    clickGain.connect(this.sfxGain!);
-    click.start(now);
-    click.stop(now + 0.05);
-  }
-
-  private playPerfectGuitar(ctx: AudioContext, now: number): void {
-    const body = ctx.createOscillator();
-    body.type = 'triangle';
-    body.frequency.setValueAtTime(196, now);
-    body.frequency.exponentialRampToValueAtTime(170, now + 0.16);
-    const bodyGain = ctx.createGain();
-    bodyGain.gain.setValueAtTime(0.0001, now);
-    bodyGain.gain.linearRampToValueAtTime(0.32, now + 0.006);
-    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-    body.connect(bodyGain);
-    bodyGain.connect(this.sfxGain!);
-    body.start(now);
-    body.stop(now + 0.22);
-
-    const pick = ctx.createOscillator();
-    pick.type = 'sawtooth';
-    pick.frequency.setValueAtTime(880, now);
-    pick.frequency.exponentialRampToValueAtTime(420, now + 0.04);
-    const pickGain = ctx.createGain();
-    pickGain.gain.setValueAtTime(0.0001, now);
-    pickGain.gain.linearRampToValueAtTime(0.15, now + 0.002);
-    pickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
-    pick.connect(pickGain);
-    pickGain.connect(this.sfxGain!);
-    pick.start(now);
-    pick.stop(now + 0.06);
-  }
-
-  private playPerfectDrum(ctx: AudioContext, now: number): void {
-    const kick = ctx.createOscillator();
-    kick.type = 'sine';
-    kick.frequency.setValueAtTime(145, now);
-    kick.frequency.exponentialRampToValueAtTime(45, now + 0.09);
-    const kickGain = ctx.createGain();
-    kickGain.gain.setValueAtTime(0.0001, now);
-    kickGain.gain.linearRampToValueAtTime(0.48, now + 0.003);
-    kickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-    kick.connect(kickGain);
-    kickGain.connect(this.sfxGain!);
-    kick.start(now);
-    kick.stop(now + 0.12);
-
-    const snap = ctx.createOscillator();
-    snap.type = 'square';
-    snap.frequency.setValueAtTime(340, now);
-    snap.frequency.exponentialRampToValueAtTime(180, now + 0.02);
-    const snapGain = ctx.createGain();
-    snapGain.gain.setValueAtTime(0.0001, now);
-    snapGain.gain.linearRampToValueAtTime(0.18, now + 0.002);
-    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
-    snap.connect(snapGain);
-    snapGain.connect(this.sfxGain!);
-    snap.start(now);
-    snap.stop(now + 0.04);
-  }
-
-  private playPerfectTrumpet(ctx: AudioContext, now: number): void {
-    const tone = ctx.createOscillator();
-    tone.type = 'sawtooth';
-    tone.frequency.setValueAtTime(262, now);
-    tone.frequency.exponentialRampToValueAtTime(330, now + 0.12);
-    const toneGain = ctx.createGain();
-    toneGain.gain.setValueAtTime(0.0001, now);
-    toneGain.gain.linearRampToValueAtTime(0.30, now + 0.008);
-    toneGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    tone.connect(toneGain);
-    toneGain.connect(this.sfxGain!);
-    tone.start(now);
-    tone.stop(now + 0.17);
-
-    const overtone = ctx.createOscillator();
-    overtone.type = 'square';
-    overtone.frequency.setValueAtTime(524, now);
-    const overtoneGain = ctx.createGain();
-    overtoneGain.gain.setValueAtTime(0.0001, now);
-    overtoneGain.gain.linearRampToValueAtTime(0.09, now + 0.01);
-    overtoneGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    overtone.connect(overtoneGain);
-    overtoneGain.connect(this.sfxGain!);
-    overtone.start(now);
-    overtone.stop(now + 0.15);
-  }
-
-  private playPerfectSynth(ctx: AudioContext, now: number): void {
-    const lead = ctx.createOscillator();
-    lead.type = 'square';
-    lead.frequency.setValueAtTime(392, now);
-    lead.frequency.exponentialRampToValueAtTime(523, now + 0.08);
-    const leadGain = ctx.createGain();
-    leadGain.gain.setValueAtTime(0.0001, now);
-    leadGain.gain.linearRampToValueAtTime(0.26, now + 0.004);
-    leadGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    lead.connect(leadGain);
-    leadGain.connect(this.sfxGain!);
-    lead.start(now);
-    lead.stop(now + 0.13);
-
-    const sub = ctx.createOscillator();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(98, now);
-    sub.frequency.exponentialRampToValueAtTime(82, now + 0.1);
-    const subGain = ctx.createGain();
-    subGain.gain.setValueAtTime(0.0001, now);
-    subGain.gain.linearRampToValueAtTime(0.18, now + 0.005);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    sub.connect(subGain);
-    subGain.connect(this.sfxGain!);
-    sub.start(now);
-    sub.stop(now + 0.15);
-  }
-
-  /**
-   * Piano – bright hammer strike with rich harmonics + soft sustain tail.
-   * Uses sine fundamentals with overtone partials for a realistic piano timbre.
-   */
-  private playPerfectPiano(ctx: AudioContext, now: number): void {
-    // Fundamental – C4 (261.63 Hz)
-    const fund = ctx.createOscillator();
-    fund.type = 'sine';
-    fund.frequency.setValueAtTime(261.63, now);
-    const fundGain = ctx.createGain();
-    fundGain.gain.setValueAtTime(0.0001, now);
-    fundGain.gain.linearRampToValueAtTime(0.40, now + 0.004);
-    fundGain.gain.exponentialRampToValueAtTime(0.06, now + 0.15);
-    fundGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-    fund.connect(fundGain);
-    fundGain.connect(this.sfxGain!);
-    fund.start(now);
-    fund.stop(now + 0.36);
-
-    // 2nd partial (octave) – softer
-    const p2 = ctx.createOscillator();
-    p2.type = 'sine';
-    p2.frequency.setValueAtTime(523.25, now);
-    const p2Gain = ctx.createGain();
-    p2Gain.gain.setValueAtTime(0.0001, now);
-    p2Gain.gain.linearRampToValueAtTime(0.18, now + 0.003);
-    p2Gain.gain.exponentialRampToValueAtTime(0.02, now + 0.12);
-    p2Gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-    p2.connect(p2Gain);
-    p2Gain.connect(this.sfxGain!);
-    p2.start(now);
-    p2.stop(now + 0.30);
-
-    // 3rd partial (octave + fifth) – bright shimmer
-    const p3 = ctx.createOscillator();
-    p3.type = 'sine';
-    p3.frequency.setValueAtTime(784.0, now);
-    const p3Gain = ctx.createGain();
-    p3Gain.gain.setValueAtTime(0.0001, now);
-    p3Gain.gain.linearRampToValueAtTime(0.08, now + 0.002);
-    p3Gain.gain.exponentialRampToValueAtTime(0.001, now + 0.10);
-    p3.connect(p3Gain);
-    p3Gain.connect(this.sfxGain!);
-    p3.start(now);
-    p3.stop(now + 0.12);
-
-    // Hammer attack – short high-frequency click for key-strike feel
-    const hammer = ctx.createOscillator();
-    hammer.type = 'triangle';
-    hammer.frequency.setValueAtTime(4000, now);
-    hammer.frequency.exponentialRampToValueAtTime(800, now + 0.008);
-    const hammerGain = ctx.createGain();
-    hammerGain.gain.setValueAtTime(0.0001, now);
-    hammerGain.gain.linearRampToValueAtTime(0.12, now + 0.001);
-    hammerGain.gain.exponentialRampToValueAtTime(0.001, now + 0.015);
-    hammer.connect(hammerGain);
-    hammerGain.connect(this.sfxGain!);
-    hammer.start(now);
-    hammer.stop(now + 0.02);
-  }
+  // Instrument-specific perfect sound helpers removed — unified thump used in playHitSound
 
   /**
    * Briefly dip the music volume on a miss to give feedback.
