@@ -540,9 +540,22 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   private spawnNotes(songTime: number): void {
     const horizon = songTime + this.config.spawnLeadTime;
 
+    // Respect a short grace period after starting so the player isn't
+    // immediately hit with a cascade of notes. During the first second
+    // after `songStartTime` we avoid spawning notes whose scheduled time
+    // is earlier than the grace end. Notes will spawn normally afterward.
+    let spawnHorizon = horizon;
+    if (this.songStartTime !== null && songTime - this.songStartTime < 1.0) {
+      const graceEnd = this.songStartTime + 1.0;
+      // Prevent spawning notes that occur before the grace end. Subtract a
+      // tiny epsilon so notes exactly at the grace boundary still spawn when
+      // appropriate.
+      spawnHorizon = Math.min(horizon, graceEnd - 0.001);
+    }
+
     while (
       this.nextNoteIndex < this.beatmapNotes.length &&
-      this.beatmapNotes[this.nextNoteIndex].time <= horizon
+      this.beatmapNotes[this.nextNoteIndex].time <= spawnHorizon
     ) {
       const src = this.beatmapNotes[this.nextNoteIndex];
       const active: ActiveNote = {
