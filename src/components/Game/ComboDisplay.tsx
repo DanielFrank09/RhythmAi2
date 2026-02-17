@@ -4,7 +4,12 @@ interface ComboDisplayProps {
   combo: number;
 }
 
-export const ComboDisplay = memo<ComboDisplayProps>(({ combo }) => {
+interface ComboDisplayProps {
+  combo: number;
+  centered?: boolean;
+}
+
+export const ComboDisplay = memo<ComboDisplayProps>(({ combo, centered = true }) => {
   const [prevCombo, setPrevCombo] = useState(combo);
   const [key, setKey] = useState(0);
 
@@ -19,7 +24,7 @@ export const ComboDisplay = memo<ComboDisplayProps>(({ combo }) => {
   if (combo < 10) return null;
 
   return (
-    <div className="combo-display" key={key}>
+    <div className={"combo-display" + (centered ? ' combo-display--centered' : '')} key={key}>
       <div className="combo-display__count">{combo}</div>
       <div className="combo-display__label">Combo</div>
     </div>

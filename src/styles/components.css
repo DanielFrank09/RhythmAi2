@@ -1072,6 +1072,7 @@
 
 .combo-display {
   position: absolute;
+  /* Default small-screen fallback; specific centered variant below */
   top: var(--space-xl);
   right: 18%;
   pointer-events: none;
@@ -1084,6 +1085,20 @@
   right: auto;
   pointer-events: none;
   text-align: center;
+}
+
+.combo-display {
+  /* Center-right of playfield: position near the highway/guitar */
+}
+
+.combo-display.combo-display--centered {
+  position: absolute;
+  top: calc(50% - 220px);
+  left: calc(50% + 220px);
+  transform: translateX(-50%);
+  pointer-events: none;
+  text-align: center;
+  z-index: 70;
 }
 
 .combo-display__count {
@@ -1124,6 +1139,14 @@
 
 .game-speed-indicator {
   margin-left: 0.6rem;
+}
+
+.beat-multiplier-large {
+  font-family: var(--font-mono);
+  font-size: 3.6rem;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-warning);
+  text-shadow: 0 4px 18px rgba(255,255,255,0.06);
 }
 .game-speed-indicator__label {
   font-size: 0.8rem;

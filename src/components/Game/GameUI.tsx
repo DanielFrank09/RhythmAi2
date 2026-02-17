@@ -8,6 +8,7 @@ import { HitFeedback } from './HitFeedback';
 import { SlavaSongEffects } from './SlavaSongEffects';
 import type { HitJudgment } from '../../engine/types';
 import type { PerfectHitSound } from '../../engine/GameEngine';
+import { ComboDisplay } from './ComboDisplay'; // Ensure ComboDisplay is imported for use
 
 const PERFECT_HIT_SOUND_OPTIONS: Array<{ value: PerfectHitSound; label: string }> = [
   { value: 'bass', label: 'Bass Punch' },
@@ -80,24 +81,21 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
       <Scoreboard score={score} hideRight />
 
       {/* Top controls: multiplier, speed, combo — centered horizontally between items */}
-      <div className="top-controls" aria-hidden>
-        <div className={`scoreboard__item scoreboard__item--multiplier ${score.multiplier >= 6 ? 'max-multiplier' : ''}`}>
-          ×{score.multiplier}
-        </div>
 
-        <div className="game-speed-indicator" aria-hidden={false}>
-          <div className="game-speed-indicator__label">Speed</div>
-          <div className="game-speed-indicator__value">x{activeMultiplier.toFixed(2)}</div>
-        </div>
 
-        {/* Inline combo display for top-controls (only visible when combo >= 10) */}
-        {score.combo >= 10 && (
-          <div className="combo-display combo-display--inline">
-            <div className="combo-display__count">{score.combo}</div>
-            <div className="combo-display__label">Combo</div>
-          </div>
-        )}
-      </div>
+         <div className="top-controls" aria-hidden>
+           <div className="game-speed-indicator" aria-hidden={false}>
+             <div className="game-speed-indicator__label">Speed</div>
+             <div className="game-speed-indicator__value">x{activeMultiplier.toFixed(2)}</div>
+           </div>
+
+           <div className={`beat-multiplier-large ${score.multiplier >= 6 ? 'max-multiplier' : ''}`}>
+             ×{score.multiplier}
+           </div>
+         </div>
+
+         {/* Place combo display near the guitar/highway (center-right of playfield) */}
+         <ComboDisplay combo={score.combo} />
       <HitFeedback 
         key={judgmentKey} 
         judgment={lastJudgment} 
