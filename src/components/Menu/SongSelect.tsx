@@ -4,7 +4,8 @@ import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuild
 // MultiplayerLobby temporarily unused — multiplayer tab shows "Under Development"
 import ShopModal from './ShopModal';
 import { AudioEngine } from '../../audio/AudioEngine';
-// MultiplayerLobby is no longer rendered as an overlay; show in-tab UI instead
+import { SignalingClient } from '../../multiplayer/Signaling';
+// Multiplayer UI: host/join now wired to SignalingClient; logs printed to console
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
 type SongTab = 'builtin' | 'personal' | 'youtube' | 'yt-mp3' | 'multiplayer';
@@ -194,6 +195,137 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const [personalSongs, setPersonalSongs] = useState<SongEntry[]>([]);
   const [builtMaps, setBuiltMaps] = useState<BuiltMapData[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
+
+  // --- Multiplayer pane component ---
+  function MultiplayerPane() {
+    const clientRef = useRef<SignalingClient | null>(null);
+    const [roomCode, setRoomCode] = useState<string | null>(null);
+    const [logs, setLogs] = useState<string[]>([]);
+    const [pin, setPin] = useState('');
+
+    const pushLog = (msg: string) => {
+      console.log('[MP LOG]', msg);
+      setLogs((s) => [...s, msg].slice(-200));
+    };
+
+    const ensureClient = () => {
+      if (clientRef.current) return clientRef.current;
+      const c = new SignalingClient();
+      clientRef.current = c;
+      c.onMessage((type, payload, from) => {
+        console.debug('[SIGNAL]', type, payload, from);
+        pushLog(`${type}: ${typeof payload === 'object' ? JSON.stringify(payload) : String(payload)}`);
+        if (type === 'connected') pushLog('Signaling: connected');
+        if (type === 'created' || type === 'joined') {
+          const room = payload?.room ?? c.room ?? null;
+          setRoomCode(room);
+          pushLog(`Room: ${room}`);
+        }
+        if (type === 'error') {
+          console.error('[SIGNAL ERROR]', payload);
+        }
+      });
+      c.connect();
+      pushLog('Signaling: connect() called');
+      return c;
+    };
+
+    const handleHost = () => {
+      try {
+        const c = ensureClient();
+        c.createRoom();
+        pushLog('Requested room creation');
+      } catch (e) {
+        console.error('Host error', e);
+        pushLog(`Host error: ${(e as Error).message}`);
+      }
+    };
+
+    const handleJoin = () => {
+      try {
+        const code = pin.trim().toUpperCase();
+        if (!code) {
+          pushLog('Join failed: no PIN entered');
+          return;
+        }
+        const c = ensureClient();
+        c.joinRoom(code);
+        pushLog(`Join requested for ${code}`);
+      } catch (e) {
+        console.error('Join error', e);
+        pushLog(`Join error: ${(e as Error).message}`);
+      }
+    };
+
+    const handleLeave = () => {
+      try {
+        const c = clientRef.current;
+        if (c && c.ws) {
+          try { c.ws.close(); } catch {}
+        }
+        clientRef.current = null;
+        setRoomCode(null);
+        pushLog('Left room / disconnected');
+      } catch (e) {
+        console.error('Leave error', e);
+      }
+    };
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
+        <button
+          onClick={handleHost}
+          className="btn"
+          style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 4 }}
+        >
+          Host
+        </button>
+
+        <input
+          placeholder="Enter PIN"
+          value={pin}
+          onChange={(e) => setPin(e.target.value)}
+          style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 2, border: '1px solid #0b1220', background: '#ffffff' }}
+        />
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            className="builder-close-btn"
+            onClick={() => setActiveTab('builtin')}
+            style={{ marginTop: -8 }}
+          >
+            Close
+          </button>
+
+          <button
+            onClick={handleJoin}
+            className="btn"
+            style={{ background: '#dbeffc', color: '#071124', padding: '18px 36px', fontSize: 18, borderRadius: 4 }}
+          >
+            Join
+          </button>
+
+          <button
+            onClick={handleLeave}
+            className="btn"
+            style={{ background: '#f8d7da', color: '#210712', padding: '12px 18px', fontSize: 14, borderRadius: 4 }}
+          >
+            Disconnect
+          </button>
+        </div>
+
+        <div style={{ width: 560, maxHeight: 200, overflow: 'auto', background: '#071124', color: '#e6f0fb', padding: 8, borderRadius: 6 }}>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>Multiplayer Log</div>
+          {roomCode && <div><strong>Room:</strong> {roomCode}</div>}
+          <div>
+            {logs.map((l, i) => (
+              <div key={i} style={{ fontSize: 12, opacity: 0.95 }}>{l}</div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Demo playback
   const demoAudioEngineRef = useRef<AudioEngine | null>(null);
@@ -608,34 +740,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             </div>
           ) : activeTab === 'multiplayer' ? (
             <div className="flex items-center justify-center h-full min-h-[400px]">
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
-                <button
-                  className="btn"
-                  style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 4 }}
-                >
-                  Host
-                </button>
-
-                <input
-                  placeholder="Enter PIN"
-                  style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 2, border: '1px solid #0b1220', background: '#ffffff' }}
-                />
-
-                <button
-                  className="builder-close-btn"
-                  onClick={() => setActiveTab('builtin')}
-                  style={{ marginTop: -8 }}
-                >
-                  Close
-                </button>
-
-                <button
-                  className="btn"
-                  style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 4 }}
-                >
-                  Join
-                </button>
-              </div>
+              <MultiplayerPane />
             </div>
           ) : activeTab === 'yt-mp3' ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[400px] text-center">
