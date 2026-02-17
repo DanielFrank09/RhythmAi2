@@ -538,13 +538,17 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             />
           </label>
 
-          <button
-            onClick={() => setShowShop((s) => !s)}
-            className="rounded-md border border-yellow-500 bg-yellow-500/10 px-3 py-1.5 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 hover:text-yellow-200"
-          >
-            🛒 Shop
-          </button>
-          {showShop && <ShopModal onClose={() => setShowShop(false)} />}
+          {(import.meta as any).env.DEV && (
+            <>
+              <button
+                onClick={() => setShowShop((s) => !s)}
+                className="rounded-md border border-yellow-500 bg-yellow-500/10 px-3 py-1.5 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 hover:text-yellow-200"
+              >
+                🛒 Shop
+              </button>
+              {showShop && <ShopModal onClose={() => setShowShop(false)} />}
+            </>
+          )}
 
           {onOpenBuilder && (
             <button
