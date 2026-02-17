@@ -266,7 +266,20 @@ export class BeatmapGenerator {
     const activeLanes = Math.min(profile.activeLanes, this.config.laneCount);
     const laneOffset = Math.floor((this.config.laneCount - activeLanes) / 2);
 
+    // Track recent assignments per lane to avoid clustering on one side.
+    const recentAssignedTimes: number[][] = [];
+    for (let i = 0; i < this.config.laneCount; i++) recentAssignedTimes.push([]);
+
+    const USAGE_DECAY_SECONDS = 8; // lookback window to penalize repeated usage
+    const usagePenaltyFactor = 0.28; // larger = stronger spread
+
     let notes: BeatmapNote[] = beats.map((beat) => {
+      // prune old usages
+      for (let l = 0; l < recentAssignedTimes.length; l++) {
+        const arr = recentAssignedTimes[l];
+        while (arr.length && arr[0] < beat.time - USAGE_DECAY_SECONDS) arr.shift();
+      }
+
       const lane = this.assignLane(
         beat,
         bandEnergies,
@@ -274,7 +287,13 @@ export class BeatmapGenerator {
         activeLanes,
         laneOffset,
         rng,
+        recentAssignedTimes,
+        usagePenaltyFactor,
       );
+
+      // record assignment time for balancing
+      recentAssignedTimes[lane].push(beat.time);
+
       return { time: beat.time, lane };
     });
 
@@ -467,12 +486,14 @@ export class BeatmapGenerator {
     activeLanes: number,
     laneOffset: number,
     rng: () => number,
+    recentAssignedTimes?: number[][],
+    usagePenaltyFactor = 0.28,
   ): number {
     // Use beat time scaled to create pattern index
     const timeScale = beat.time * 2; // Scale factor for pattern speed
     const patternIndex = Math.floor(timeScale) % 16;
     
-    // Determine which frequency band is dominant
+    // Determine which frequency band is dominant (within active lanes)
     let dominantBand = 0;
     let maxEnergy = 0;
     for (let i = 0; i < activeLanes; i++) {
@@ -490,8 +511,20 @@ export class BeatmapGenerator {
     let lane: number;
     
     if (beat.strength > 0.7) {
-      // Strong beats: Use dominant band for emphasis
-      lane = dominantBand;
+      // Strong beats: prefer dominant band but factor in recent usage
+      let bestScore = -Infinity;
+      let bestLane = dominantBand;
+      for (let i = 0; i < activeLanes; i++) {
+        const bandIdx = laneOffset + i;
+        const base = bandEnergies[bandIdx] ?? 0.001;
+        const recentCount = recentAssignedTimes ? (recentAssignedTimes[laneOffset + i]?.length ?? 0) : 0;
+        const score = base - recentCount * usagePenaltyFactor + rng() * 0.06;
+        if (score > bestScore) {
+          bestScore = score;
+          bestLane = i;
+        }
+      }
+      lane = bestLane;
     } else {
       // Regular beats: Use patterns
       switch (patternChoice) {
@@ -550,6 +583,29 @@ export class BeatmapGenerator {
       
       // Ensure lane is within active range
       lane = lane % activeLanes;
+
+      // If chosen lane is overused recently, try to pick a nearby lane with better score
+      if (recentAssignedTimes) {
+        const chosenIdx = laneOffset + lane;
+        const chosenCount = recentAssignedTimes[chosenIdx]?.length ?? 0;
+        if (chosenCount > 0) {
+          // find alternative with lower recent count and similar pattern score
+          let alt: number | null = null;
+          let altScore = -Infinity;
+          for (let i = 0; i < activeLanes; i++) {
+            const idx = laneOffset + i;
+            const count = recentAssignedTimes[idx]?.length ?? 0;
+            if (count < chosenCount) {
+              const score = (bandEnergies[idx] ?? 0) - count * usagePenaltyFactor + rng() * 0.04;
+              if (score > altScore) {
+                altScore = score;
+                alt = i;
+              }
+            }
+          }
+          if (alt !== null) lane = alt;
+        }
+      }
     }
     
     return laneOffset + lane;
