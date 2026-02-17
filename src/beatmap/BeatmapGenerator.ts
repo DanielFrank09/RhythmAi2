@@ -365,7 +365,10 @@ export class BeatmapGenerator {
     //    This is the core improvement: rather than randomly sprinkling holds,
     //    we detect WHERE the audio actually sustains (held vocals, long
     //    instrument notes, pads, etc.) and create hold notes for those.
-    notes = this.applySustainHolds(notes, sustains, profile, rng);
+    //    Also add occasional regular tap notes inside early sustained vocal
+    //    regions for `hard` difficulty so intros with singing aren't pure
+    //    holds with no playable taps.
+    notes = this.applySustainHolds(notes, sustains, profile, rng, detection.beats, difficulty);
 
     // ── 12b. Add micro-hold patterns: short, musical hold notes (0.15-0.5s)
     //     These create rhythmic variety without spamming. The pass will
@@ -1013,6 +1016,8 @@ export class BeatmapGenerator {
     sustains: SustainSegment[],
     profile: DifficultyProfile,
     rng: () => number,
+    fullDetectedBeats?: DetectedBeat[],
+    difficulty?: Difficulty,
   ): BeatmapNote[] {
     if (notes.length < 10 || sustains.length === 0) return notes;
 
@@ -1081,6 +1086,43 @@ export class BeatmapGenerator {
       };
       holdCount++;
       lastHoldEnd = note.time + holdDuration;
+    }
+
+    // Add extra regular taps inside early sustains for 'hard' difficulty.
+    // This helps vocal-led intros (e.g. Imogen Heap - Headlock) where
+    // the detection sometimes produces only holds. We inject taps at
+    // detected beat times within the sustain, mapped to a nearby lane.
+    try {
+      if (difficulty === 'hard' && Array.isArray(fullDetectedBeats) && fullDetectedBeats.length > 0) {
+        const introCutoff = 18; // seconds — consider first 18s as intro region
+        const extraNotes: BeatmapNote[] = [];
+        for (const s of sustains) {
+          if (s.start > introCutoff) break; // only early sustains
+          // Find detected beats inside this sustain (use full detection list)
+          const innerBeats = fullDetectedBeats.filter(b => b.time >= s.start && b.time <= s.end + 0.001);
+          if (innerBeats.length === 0) continue;
+
+          for (const b of innerBeats) {
+            // Skip if there's already a tap very near this time
+            const nearby = notes.find(n => Math.abs(n.time - b.time) < 0.08);
+            if (nearby) continue;
+
+            // Choose a lane near the sustain's dominant band (shift by +1 to avoid same-lane hold)
+            const baseLane = Math.max(0, Math.min(this.config.laneCount - 1, s.dominantBand));
+            let lane = Math.min(this.config.laneCount - 1, baseLane + 1);
+            if (lane === baseLane && baseLane > 0) lane = baseLane - 1;
+
+            extraNotes.push({ time: b.time, lane });
+          }
+        }
+
+        if (extraNotes.length > 0) {
+          notes = [...notes, ...extraNotes];
+          notes.sort((a, b) => a.time - b.time || a.lane - b.lane);
+        }
+      }
+    } catch (e) {
+      // Non-critical - if anything goes wrong, just ignore extra injection
     }
 
     const minHoldTarget = Math.max(1, Math.floor(notes.length * this.getMinimumHoldRatio(profile)));
