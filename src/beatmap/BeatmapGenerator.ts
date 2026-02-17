@@ -45,6 +45,9 @@ export interface GeneratedBeatmap {
   duration: number;
   difficulty: Difficulty;
   laneCount: number;
+  /** Suggested per-song speed multiplier (1.0 = default). Useful for
+   *  adjusting scroll speed or visual pacing for very dense tracks. */
+  suggestedSpeedMultiplier?: number;
 }
 
 /** Tuning knobs exposed to callers. */
@@ -234,6 +237,12 @@ export class BeatmapGenerator {
 
     onProgress?.(25); // Beat detection complete
 
+    // Suggest a per-song visual speed multiplier based on detected onset
+    // density and tempo. This does NOT change note times — it is a hint
+    // for the renderer/engine to increase scroll speed so notes feel
+    // snappier on very busy songs. Clamp to a conservative upper bound.
+    const suggestedSpeedMultiplier = this.computeSuggestedSpeedMultiplier(detection.beats);
+
     // ── 2. Filter by strength floor ────────────────────────────────────────
     let beats = detection.beats.filter(b => b.strength >= profile.strengthFloor);
 
@@ -343,7 +352,28 @@ export class BeatmapGenerator {
       duration: detection.duration,
       difficulty,
       laneCount: this.config.laneCount,
+      suggestedSpeedMultiplier,
     };
+  }
+
+  /** Heuristic: compute a speed multiplier between 1.0 and 1.45.
+   *  Fast/very-dense onset streams get boosted more. Uses median IOI
+   *  (inter-onset interval) as the main signal. Deterministic.
+   */
+  private computeSuggestedSpeedMultiplier(beats: DetectedBeat[]): number {
+    if (!beats || beats.length < 4) return 1;
+    // Build IOI list
+    const iois: number[] = [];
+    for (let i = 1; i < beats.length; i++) iois.push(beats[i].time - beats[i - 1].time);
+    iois.sort((a, b) => a - b);
+    const mid = Math.floor(iois.length / 2);
+    const median = iois.length % 2 === 1 ? iois[mid] : (iois[mid - 1] + iois[mid]) / 2;
+
+    // Tiers chosen conservatively after playtesting: smaller median IOI -> higher multiplier
+    if (median <= 0.18) return 1.45; // very dense -> strong boost
+    if (median <= 0.22) return 1.25; // dense -> noticeable boost
+    if (median <= 0.28) return 1.12; // moderately dense -> small boost
+    return 1.0; // otherwise keep default
   }
 
   // ── Band energy analysis ─────────────────────────────────────────────────
