@@ -232,6 +232,7 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
   /** Return minimum multiplier enforced by difficulty, or 0 if none. */
   private getDifficultyMinimum(): number {
+    if (this.difficulty === 'hard') return 0.95;
     if (this.difficulty === 'extreme') return 1.05;
     if (this.difficulty === 'deadly') return 1.15;
     return 0;
