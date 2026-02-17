@@ -130,6 +130,11 @@ export interface GameEngineConfig {
   /** How far ahead to spawn notes (seconds). Default 3. */
   spawnLeadTime: number;
 
+  /** Initial grace period (seconds) after the song starts during which
+   *  notes will not be spawned and adaptive multiplier changes are suppressed.
+   *  Useful to prevent immediate cascades at song start. */
+  initialSpawnDelay: number;
+
   /** Target framerate for game logic updates. Default 100. */
   targetFPS: TargetFPS;
 }

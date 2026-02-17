@@ -57,6 +57,7 @@ const DEFAULT_CONFIG: GameEngineConfig = {
   hitFadeDuration: 0.3,
   missThreshold: 0.40,
   spawnLeadTime: 3,
+  initialSpawnDelay: 2,
   targetFPS: TargetFPS.FPS_100,
 };
 
@@ -209,8 +210,8 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
   /** Query active multiplier at given song time. */
   getActiveMultiplier(songTime: number): number {
-    // 1s grace period: if the song just started playing, keep multiplier at 1.0
-    if (this.songStartTime !== null && songTime - this.songStartTime < 1.0) return 1;
+    // initial grace period: if the song just started playing, keep multiplier at 1.0
+    if (this.songStartTime !== null && songTime - this.songStartTime < this.config.initialSpawnDelay) return 1;
     if (!this.speedMap || this.speedMap.length === 0) return 1;
     // Find the interval containing songTime
     let idx = 0;
@@ -558,12 +559,13 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     const horizon = songTime + this.config.spawnLeadTime;
 
     // Respect a short grace period after starting so the player isn't
-    // immediately hit with a cascade of notes. During the first second
-    // after `songStartTime` we avoid spawning notes whose scheduled time
-    // is earlier than the grace end. Notes will spawn normally afterward.
+    // immediately hit with a cascade of notes. During the initial
+    // `initialSpawnDelay` after `songStartTime` we avoid spawning notes
+    // whose scheduled time is earlier than the grace end. Notes will
+    // spawn normally afterward.
     let spawnHorizon = horizon;
-    if (this.songStartTime !== null && songTime - this.songStartTime < 1.0) {
-      const graceEnd = this.songStartTime + 1.0;
+    if (this.songStartTime !== null && songTime - this.songStartTime < this.config.initialSpawnDelay) {
+      const graceEnd = this.songStartTime + this.config.initialSpawnDelay;
       // Prevent spawning notes that occur before the grace end. Subtract a
       // tiny epsilon so notes exactly at the grace boundary still spawn when
       // appropriate.
