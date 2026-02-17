@@ -90,6 +90,8 @@ interface DifficultyProfile {
   holdFraction: number;
   /** Minimum sustain duration (seconds) to qualify for a hold note. */
   minSustainDuration: number;
+  /** How strongly local beat loudness affects adaptive speed (higher => stronger) */
+  strengthSensitivity: number;
 }
 
 const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
@@ -103,6 +105,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.4,
     holdFraction: 0.5,
     minSustainDuration: 0.6,
+    strengthSensitivity: 0.2,
   },
   medium: {
     sensitivity: 0.55,
@@ -114,6 +117,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.18,
     holdFraction: 0.65,
     minSustainDuration: 0.4,
+    strengthSensitivity: 0.4,
   },
   hard: {
     sensitivity: 0.62,
@@ -125,6 +129,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.16,
     holdFraction: 0.7,
     minSustainDuration: 0.35,
+    strengthSensitivity: 0.6,
   },
   extreme: {
     sensitivity: 0.75,
@@ -136,6 +141,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.12,
     holdFraction: 0.8,
     minSustainDuration: 0.3,
+    strengthSensitivity: 0.8,
   },
   deadly: {
     sensitivity: 0.88,
@@ -147,6 +153,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.06,
     holdFraction: 0.9,
     minSustainDuration: 0.2,
+    strengthSensitivity: 1.0,
   },
 };
 
@@ -399,8 +406,8 @@ export class BeatmapGenerator {
       const globalAvgStrength = detection.beats.length > 0
         ? detection.beats.reduce((s, b) => s + (b.strength ?? 0), 0) / detection.beats.length
         : 0;
-      // Sensitivity for how much local loudness affects multiplier
-      const strengthSensitivity = 0.6;
+      // Sensitivity for how much local loudness affects multiplier (per-difficulty)
+      const strengthSensitivity = profile.strengthSensitivity ?? 0.6;
       let lastMult = 1;
       for (let t = 0; t < detection.duration; t += step) {
         const windowBeats = detection.beats.filter(b => b.time >= t && b.time < t + win);
