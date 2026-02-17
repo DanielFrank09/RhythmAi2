@@ -285,6 +285,9 @@ export class BeatmapGenerator {
       notes = this.expandChords(notes, beats, profile, activeLanes, laneOffset, rng);
     }
 
+    // Post-process to deconflict overly-aligned notes on very hard profiles
+    notes = this.deconflictAlignedNotes(notes, profile, rng);
+
     onProgress?.(75); // Chord expansion complete
 
     // ── 9. BPM-aware quantization for tight sync ───────────────────────────
@@ -576,10 +579,13 @@ export class BeatmapGenerator {
       // Only expand strong beats into chords
       if (!beat || beat.strength < 0.6) continue;
 
-      const chordSize = Math.min(
+      let chordSize = Math.min(
         profile.maxChordSize,
         1 + Math.floor(beat.strength * (profile.maxChordSize - 1) + rng() * 0.5),
       );
+      // Avoid filling all active lanes with a simultaneous chord — that's
+      // unplayable at high speeds. Limit chord size to at most activeLanes-1.
+      if (chordSize >= activeLanes) chordSize = Math.max(1, activeLanes - 1);
 
       const usedLanes = new Set<number>([note.lane]);
       for (let c = 1; c < chordSize; c++) {
@@ -609,12 +615,70 @@ export class BeatmapGenerator {
         }
         if (candidate >= 0) {
           usedLanes.add(candidate);
-          expanded.push({ time: note.time, lane: candidate });
+          // For high difficulties, slightly stagger added chord notes in time
+          // to create arpeggio-like patterns instead of raw simultaneous hits.
+          let timeOffset = 0;
+          if (profile.maxChordSize >= 3) {
+            // extreme/deadly/higher: small stagger up to ±0.08s
+            const maxStagger = profile.maxChordSize >= 4 ? 0.08 : 0.06;
+            timeOffset = (rng() - 0.5) * maxStagger;
+          }
+          expanded.push({ time: note.time + timeOffset, lane: candidate });
         }
       }
     }
 
     return expanded;
+  }
+
+  /**
+   * Spread large simultaneous note groups into small arpeggios / staggered
+   * patterns so deadly/extreme maps feel musical and playable at high speed.
+   */
+  private deconflictAlignedNotes(notes: BeatmapNote[], profile: DifficultyProfile, rng: () => number): BeatmapNote[] {
+    if (notes.length === 0) return notes;
+
+    // Group notes by exact time (use a Map keyed by the raw time)
+    const timeMap = new Map<number, BeatmapNote[]>();
+    for (const n of notes) {
+      const arr = timeMap.get(n.time) ?? [];
+      arr.push(n);
+      timeMap.set(n.time, arr);
+    }
+
+    const result: BeatmapNote[] = [];
+
+    for (const [, group] of timeMap.entries()) {
+      if (group.length <= 1) {
+        result.push(...group);
+        continue;
+      }
+
+      // Only apply for high-density/chordy difficulties
+      if (profile.maxChordSize < 3) {
+        result.push(...group);
+        continue;
+      }
+
+      const n = group.length;
+      // If group covers nearly all lanes, we'll stagger; else keep as-is
+      // Compute a reasonable stagger step: deadly -> 0.09, extreme -> 0.06
+      const staggerBase = profile.maxChordSize >= 4 ? 0.09 : 0.06;
+
+      // Sort group by lane for predictable arpeggio (or randomize slightly)
+      if (rng() > 0.5) group.sort((a, b) => a.lane - b.lane);
+      else group.sort((a, b) => b.lane - a.lane);
+
+      for (let i = 0; i < group.length; i++) {
+        const offset = (i - (n - 1) / 2) * staggerBase;
+        const newTime = Math.max(0, group[i].time + offset);
+        result.push({ ...group[i], time: Number(newTime.toFixed(4)) });
+      }
+    }
+
+    // Return sorted by time
+    result.sort((a, b) => a.time - b.time || a.lane - b.lane);
+    return result;
   }
 
   // ── Sustained segment detection ──────────────────────────────────────────
