@@ -1099,8 +1099,10 @@
 /* Speed indicator styling */
 .game-speed-indicator {
   position: absolute;
-  top: 22%;
-  right: 18%;
+  /* Align vertically with the scoreboard/combo which live near the top padding */
+  top: var(--space-xl);
+  /* Place between scoreboard right-area and combo display (right:18%) */
+  right: 14%;
   pointer-events: none;
   text-align: center;
   z-index: 60;
@@ -1113,7 +1115,7 @@
 }
 .game-speed-indicator__value {
   font-family: var(--font-mono);
-  font-size: 2.25rem; /* larger */
+  font-size: 2.6rem; /* larger */
   font-weight: var(--font-weight-bold);
   color: #ffffff;
   text-shadow: 0 4px 18px rgba(255,255,255,0.08);
