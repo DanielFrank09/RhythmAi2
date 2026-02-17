@@ -355,6 +355,12 @@ export class BeatmapGenerator {
     //    instrument notes, pads, etc.) and create hold notes for those.
     notes = this.applySustainHolds(notes, sustains, profile, rng);
 
+    // ── 12b. Add micro-hold patterns: short, musical hold notes (0.15-0.5s)
+    //     These create rhythmic variety without spamming. The pass will
+    //     convert occasional taps into short holds in dense regions or when
+    //     small repetitive patterns are detected.
+    notes = this.createMicroHolds(notes, profile, rng);
+
     onProgress?.(90); // Hold note generation complete
 
     // ── 13. Remove notes hidden inside hold note ranges ────────────────────
@@ -1121,6 +1127,107 @@ export class BeatmapGenerator {
     }
 
     return notes;
+  }
+
+  /**
+   * Create short 'micro' hold notes to add musical variety without spamming.
+   * - Converts occasional taps into 0.15-0.5s holds in dense windows.
+   * - Converts alternating notes in tight same-lane sequences to short holds.
+   */
+  private createMicroHolds(
+    notes: BeatmapNote[],
+    profile: DifficultyProfile,
+    rng: () => number,
+  ): BeatmapNote[] {
+    if (notes.length < 8) return notes;
+
+    const microFracByDiff: Record<string, number> = {
+      easy: 0.02,
+      medium: 0.05,
+      hard: 0.08,
+      extreme: 0.12,
+      deadly: 0.18,
+    };
+    const microFrac = microFracByDiff[(Object.keys(DIFFICULTY_PROFILES) as string[]).find(k => DIFFICULTY_PROFILES[k as Difficulty] === profile) as string] ?? microFracByDiff.medium;
+
+    // Build per-lane sorted indices for quick neighbor queries
+    const laneTimes = new Map<number, { idx: number; time: number }[]>();
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      if (!laneTimes.has(n.lane)) laneTimes.set(n.lane, []);
+      laneTimes.get(n.lane)!.push({ idx: i, time: n.time });
+    }
+
+    const result = [...notes];
+    const usedWindows: Array<{ start: number; end: number }> = [];
+
+    // 1) Dense-window conversion: slide 1s window and convert up to one note per window
+    const WINDOW = 1.0;
+    const STEP = 0.25;
+    const times = result.map((n) => n.time);
+    for (let t = times[0]; t <= times[times.length - 1]; t += STEP) {
+      const windowNotes = result.filter(n => n.time >= t && n.time < t + WINDOW && !n.holdDuration);
+      if (windowNotes.length === 0) continue;
+      const density = windowNotes.length / WINDOW;
+      // Only consider denser regions
+      if (density < 2.5) continue;
+
+      // Probabilistic convert based on microFrac
+      if (rng() > microFrac) continue;
+
+      // Pick candidate note (median index) and try to convert
+      const candidate = windowNotes[Math.floor(windowNotes.length / 2)];
+      const i = result.indexOf(candidate);
+      if (i < 0) continue;
+
+      // Ensure we don't create overlapping micro-holds
+      const start = candidate.time;
+      const end = start + 0.25 + rng() * 0.2; // 0.25-0.45s
+      const overlaps = usedWindows.some(w => start < w.end + 0.2 && end > w.start - 0.15);
+      if (overlaps) continue;
+
+      // Ensure enough gap to next note in same lane
+      const lane = candidate.lane;
+      const laneArr = laneTimes.get(lane) ?? [];
+      const posInLane = laneArr.findIndex(x => x.time === candidate.time && x.idx === i);
+      const nextTime = posInLane >= 0 && posInLane < laneArr.length - 1 ? laneArr[posInLane + 1].time : Infinity;
+      if (nextTime - start < 0.18) continue;
+
+      result[i] = { ...result[i], holdDuration: Number((end - start).toFixed(3)), holdType: (end - start) <= 0.35 ? 'short' : 'medium' };
+      usedWindows.push({ start, end });
+    }
+
+    // 2) Alternating holds in tight same-lane sequences
+    for (const [, arr] of laneTimes.entries()) {
+      if (arr.length < 4) continue;
+      // Find runs where consecutive gaps are small
+      let runStart = 0;
+      for (let i = 1; i < arr.length; i++) {
+        const gap = arr[i].time - arr[i - 1].time;
+        if (gap <= 0.5) continue;
+        // process run [runStart .. i-1]
+        const runLen = i - runStart;
+        if (runLen >= 4) {
+          // Convert every other note in this run to short holds probabilistically
+          for (let j = runStart; j < i; j += 2) {
+            if (rng() > microFrac) continue;
+            const idx = arr[j].idx;
+            const note = result[idx];
+            if (note.holdDuration) continue;
+            const start = note.time;
+            const duration = 0.18 + rng() * 0.22; // 0.18-0.4s
+            const next = arr[j + 1] ? arr[j + 1].time : Infinity;
+            if (next - start < 0.15) continue;
+            result[idx] = { ...note, holdDuration: Number(duration.toFixed(3)), holdType: duration <= 0.35 ? 'short' : 'medium' };
+          }
+        }
+        runStart = i;
+      }
+    }
+
+    // Return sorted notes
+    result.sort((a, b) => a.time - b.time || a.lane - b.lane);
+    return result;
   }
 
   /**
