@@ -395,15 +395,36 @@ export class BeatmapGenerator {
       const win = 4.0; // 4s analysis window
       const step = 1.0; // slide every 1s
       const avgDensity = detection.beats.length / Math.max(1, detection.duration);
+      // Global average strength to compare against local windows
+      const globalAvgStrength = detection.beats.length > 0
+        ? detection.beats.reduce((s, b) => s + (b.strength ?? 0), 0) / detection.beats.length
+        : 0;
+      // Sensitivity for how much local loudness affects multiplier
+      const strengthSensitivity = 0.6;
       let lastMult = 1;
       for (let t = 0; t < detection.duration; t += step) {
-        const count = detection.beats.filter(b => b.time >= t && b.time < t + win).length;
+        const windowBeats = detection.beats.filter(b => b.time >= t && b.time < t + win);
+        const count = windowBeats.length;
         const density = count / win; // beats per second
         const ratio = avgDensity > 0 ? density / avgDensity : 1;
-        // Scale ratio gently: multiplier moves half the percent change from 1
+
+        // Base multiplier from density: scale gently so it isn't too jumpy
         let mult = 1 + (ratio - 1) * 0.5;
+
+        // Compute local average strength and add a small boost if local beats
+        // are louder than the song-wide average. This makes speed react to
+        // energetic sections as well as dense sections.
+        const localAvgStrength = windowBeats.length > 0
+          ? windowBeats.reduce((s, b) => s + (b.strength ?? 0), 0) / windowBeats.length
+          : 0;
+        const strengthDelta = localAvgStrength - globalAvgStrength;
+        const strengthBoost = strengthDelta * strengthSensitivity; // could be negative
+
+        mult = mult + strengthBoost;
+
         // Clamp to configured allowed range
         mult = Math.max(0.8, Math.min(1.5, mult));
+
         // Only record meaningful changes to avoid jitter
         if (Math.abs(mult - lastMult) >= 0.03) {
           speedMap.push({ time: Math.max(0, t), multiplier: Number(mult.toFixed(3)) });
