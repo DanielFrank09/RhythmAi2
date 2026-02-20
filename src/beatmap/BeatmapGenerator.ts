@@ -105,7 +105,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.4,
     holdFraction: 0.5,
     minSustainDuration: 0.6,
-    strengthSensitivity: 0.2,
+    strengthSensitivity: 0.10,
   },
   medium: {
     sensitivity: 0.55,
@@ -117,7 +117,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.18,
     holdFraction: 0.65,
     minSustainDuration: 0.4,
-    strengthSensitivity: 0.4,
+    strengthSensitivity: 0.20,
   },
   hard: {
     sensitivity: 0.62,
@@ -129,8 +129,8 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.16,
     holdFraction: 0.7,
     minSustainDuration: 0.35,
-    // Slightly increased sensitivity so loud/energetic sections push speed upward more
-    strengthSensitivity: 0.7,
+    // Nerfed: reduced from 0.7 to prevent loud sections from spiking speed
+    strengthSensitivity: 0.35,
   },
   extreme: {
     sensitivity: 0.75,
@@ -142,7 +142,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.12,
     holdFraction: 0.8,
     minSustainDuration: 0.3,
-    strengthSensitivity: 0.8,
+    strengthSensitivity: 0.40,
   },
   deadly: {
     // Slightly softened from prior settings to make Deadly demanding but
@@ -156,9 +156,8 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthFloor: 0.08,
     holdFraction: 0.88,
     minSustainDuration: 0.22,
-    // Keep sensitivity high but slightly lower than before so adaptive speed
-    // doesn't spike as extremely.
-    strengthSensitivity: 0.95,
+    // Nerfed: reduced from 0.95 so adaptive speed doesn't spike as extremely.
+    strengthSensitivity: 0.50,
   },
 };
 
@@ -251,7 +250,32 @@ export class BeatmapGenerator {
     // ── 2. Filter by strength floor ────────────────────────────────────────
     let beats = detection.beats.filter(b => b.strength >= profile.strengthFloor);
 
-    onProgress?.(30); // Filtering complete
+    onProgress?.(28); // Filtering complete
+
+    // ── 2b. Vocal-focused beat weighting ───────────────────────────────────
+    //    Compute vocal frequency energy (200Hz–4kHz) at each beat's time.
+    //    If the song is vocally dominant, boost vocal-aligned beats so they
+    //    survive density scaling. This creates beatmaps that follow singing.
+    const vocalWeights = this.computeVocalWeights(audioBuffer, beats);
+    const avgVocalWeight = vocalWeights.length > 0
+      ? vocalWeights.reduce((s, w) => s + w, 0) / vocalWeights.length
+      : 0.5;
+    const isVocalSong = avgVocalWeight > 0.35;
+
+    if (isVocalSong) {
+      for (let i = 0; i < beats.length; i++) {
+        const vw = vocalWeights[i];
+        if (vw > 0.4) {
+          // Boost vocal beats so they survive density culling
+          beats[i] = { ...beats[i], strength: Math.min(1, beats[i].strength * (1 + vw * 0.5)) };
+        } else {
+          // Slightly demote non-vocal beats
+          beats[i] = { ...beats[i], strength: beats[i].strength * 0.85 };
+        }
+      }
+    }
+
+    onProgress?.(30); // Vocal weighting complete
 
     // ── 3. Density scaling – keep only a fraction of onsets ────────────────
     beats = this.applyDensity(beats, profile.densityFactor);
@@ -401,10 +425,10 @@ export class BeatmapGenerator {
 
     onProgress?.(100); // Complete!
 
-    // Compute adaptive speed map based on local onset density.
-    // We compute beat density in sliding windows and map that to a
-    // multiplier in [0.8, 1.5], with gentle scaling so the multiplier
-    // only moves when density meaningfully deviates from the song average.
+    // Compute adaptive speed map based on local onset density, loudness, and BPM.
+    // Uses sliding windows and maps density / BPM changes to a multiplier in
+    // [0.8, 1.30]. Loudness influence is intentionally nerfed so loud sections
+    // don't cause extreme speed spikes.
     const speedMap: Array<{ time: number; multiplier: number }> = [];
     try {
       const win = 4.0; // 4s analysis window
@@ -415,7 +439,8 @@ export class BeatmapGenerator {
         ? detection.beats.reduce((s, b) => s + (b.strength ?? 0), 0) / detection.beats.length
         : 0;
       // Sensitivity for how much local loudness affects multiplier (per-difficulty)
-      const strengthSensitivity = profile.strengthSensitivity ?? 0.6;
+      // Nerfed: values are halved compared to original to prevent speed spikes
+      const strengthSensitivity = (profile.strengthSensitivity ?? 0.6) * 0.5;
       let lastMult = 1;
       for (let t = 0; t < detection.duration; t += step) {
         const windowBeats = detection.beats.filter(b => b.time >= t && b.time < t + win);
@@ -423,36 +448,47 @@ export class BeatmapGenerator {
         const density = count / win; // beats per second
         const ratio = avgDensity > 0 ? density / avgDensity : 1;
 
-        // Base multiplier from density. For `hard` we bias upward more strongly
-        // so energetic/dense sections push toward higher multipliers (e.g., 1.25)
-        const densityScale = difficulty === 'hard' ? 0.9 : 0.5;
+        // Base multiplier from density (nerfed: scale reduced from 0.9/0.5 to 0.5/0.3)
+        const densityScale = difficulty === 'hard' ? 0.5 : 0.3;
         let mult = 1 + (ratio - 1) * densityScale;
 
-        // Compute local average strength and add a boost if local beats are louder
-        // than the song-wide average. On `hard` this influence is slightly stronger.
+        // Compute local average strength and add a nerfed boost if local beats are louder
         const localAvgStrength = windowBeats.length > 0
           ? windowBeats.reduce((s, b) => s + (b.strength ?? 0), 0) / windowBeats.length
           : 0;
         const strengthDelta = localAvgStrength - globalAvgStrength;
-        const strengthBoost = strengthDelta * strengthSensitivity * (difficulty === 'hard' ? 1.2 : 1);
+        // Nerfed: reduced from 1.2/1.0 to 0.5/0.4 so loudness doesn't dominate
+        const strengthBoost = strengthDelta * strengthSensitivity * (difficulty === 'hard' ? 0.5 : 0.4);
 
         mult = mult + strengthBoost;
 
+        // ── Dynamic BPM-based speed adjustment ─────────────────────────
+        // Compute local tempo from inter-onset intervals in this window.
+        // If local BPM is faster than global, speed up slightly; if slower, slow down.
+        if (windowBeats.length >= 3 && detection.bpm > 0) {
+          const intervals: number[] = [];
+          for (let i = 1; i < windowBeats.length; i++) {
+            intervals.push(windowBeats[i].time - windowBeats[i - 1].time);
+          }
+          intervals.sort((a, b) => a - b);
+          const medianInterval = intervals[Math.floor(intervals.length / 2)];
+          const localBPM = medianInterval > 0 ? 60 / medianInterval : detection.bpm;
+          const bpmRatio = localBPM / detection.bpm;
+          // Gentle influence: 20% of BPM change maps to speed change
+          const bpmInfluence = 0.20;
+          mult = mult * (1 + (bpmRatio - 1) * bpmInfluence);
+        }
+
         // Clamping strategy: on `hard` prefer to keep multiplier near/above 0.95
-        // and only allow deeper dips to 0.85 when both density and strength
-        // indicate a true low-energy section (i.e. we're "certain").
         let minClamp = 0.8;
         if (difficulty === 'hard') {
-          // soft floor most of the time
           minClamp = 0.95;
-          // allow deep dip to 0.85 only when window density is very low AND
-          // local average strength is notably below the global average
           const allowDeepDip = ratio < 0.6 && strengthDelta < -0.12;
           if (allowDeepDip) minClamp = 0.85;
         }
 
-        // Clamp to allowed range with the dynamic lower bound
-        mult = Math.max(minClamp, Math.min(1.5, mult));
+        // Clamp to allowed range — max 1.30x (nerfed from 1.5x)
+        mult = Math.max(minClamp, Math.min(1.30, mult));
 
         // Only record meaningful changes to avoid jitter
         if (Math.abs(mult - lastMult) >= 0.03) {
@@ -545,6 +581,70 @@ export class BeatmapGenerator {
     }
 
     return totalEnergy;
+  }
+
+  // ── Vocal weight analysis ────────────────────────────────────────────────
+
+  /**
+   * For each beat, compute what fraction of energy is in the vocal frequency
+   * range (200 Hz – 4000 Hz). This covers fundamental frequencies and first
+   * harmonics of most human singing voices (male and female).
+   *
+   * Returns a Float32Array of per-beat vocal weights in [0, 1].
+   * A weight near 1.0 means the beat's energy is almost entirely vocal.
+   */
+  private computeVocalWeights(
+    buffer: AudioBuffer,
+    beats: DetectedBeat[],
+  ): Float32Array {
+    if (beats.length === 0) return new Float32Array(0);
+
+    const pcm = buffer.getChannelData(0);
+    const sr = buffer.sampleRate;
+    const N = 2048;
+    const hzPerBin = sr / N;
+    const vocalLow = 200;
+    const vocalHigh = 4000;
+
+    // Hann window
+    const win = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (N - 1)));
+    }
+
+    const weights = new Float32Array(beats.length);
+
+    for (let b = 0; b < beats.length; b++) {
+      const centerSample = Math.floor(beats[b].time * sr);
+      const offset = Math.max(0, centerSample - Math.floor(N / 2));
+      if (offset + N > pcm.length) {
+        weights[b] = 0.5; // default for edge beats
+        continue;
+      }
+
+      const real = new Float32Array(N);
+      const imag = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        real[i] = (pcm[offset + i] ?? 0) * win[i];
+        imag[i] = 0;
+      }
+      this.fft(real, imag);
+
+      let vocalEnergy = 0;
+      let totalEnergy = 0;
+      for (let bin = 0; bin < N / 2; bin++) {
+        const freq = bin * hzPerBin;
+        const mag = Math.sqrt(real[bin] * real[bin] + imag[bin] * imag[bin]);
+        totalEnergy += mag;
+        if (freq >= vocalLow && freq <= vocalHigh) {
+          vocalEnergy += mag;
+        }
+      }
+
+      weights[b] = totalEnergy > 0 ? vocalEnergy / totalEnergy : 0.5;
+    }
+
+    return weights;
   }
 
   // ── Lane assignment ──────────────────────────────────────────────────────

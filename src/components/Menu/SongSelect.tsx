@@ -17,12 +17,14 @@ interface SongEntry {
   source: SongTab;
   path?: string;
   file?: File;
+  youtubeVideoId?: string;
 }
 
 interface PersonalSongRecord {
   id: string;
   name: string;
-  file: File;
+  file?: File;
+  youtubeVideoId?: string;
 }
 
 const PERSONAL_DB_NAME = 'rhythm-game-personal-songs';
@@ -61,6 +63,7 @@ async function loadPersonalSongsFromDb(): Promise<SongEntry[]> {
           name: record.name,
           source: 'personal' as const,
           file: record.file,
+          youtubeVideoId: record.youtubeVideoId,
         }))
       );
     };
@@ -78,8 +81,8 @@ async function savePersonalSongsToDb(songs: SongEntry[]): Promise<void> {
 
     store.clear();
     songs.forEach((song) => {
-      if (song.file) {
-        store.put({ id: song.id, name: song.name, file: song.file } satisfies PersonalSongRecord);
+      if (song.file || song.youtubeVideoId) {
+        store.put({ id: song.id, name: song.name, file: song.file, youtubeVideoId: song.youtubeVideoId } satisfies PersonalSongRecord);
       }
     });
 
@@ -613,6 +616,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   };
 
   const [playLoading, setPlayLoading] = useState(false);
+  const [ytDifficulty, setYtDifficulty] = useState<Difficulty>('medium');
 
   const handlePlayYouTube = async () => {
     if (!analyzeResult || !analyzeUrl.trim()) return;
@@ -629,7 +633,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       // Use YouTube IFrame Player for playback (always works)
       onStartGame(
         new Blob(), // dummy blob — YouTubeAudioEngine handles audio
-        selectedDifficulty ?? 'medium',
+        ytDifficulty,
         `yt-${videoId || analyzeResult.videoId}`,
         analyzeResult.title || 'YouTube Song',
         1,
@@ -643,6 +647,27 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     } finally {
       setPlayLoading(false);
     }
+  };
+
+  const handleSaveYouTubeToPersonal = () => {
+    if (!analyzeResult) return;
+    const videoId = extractVideoId(analyzeUrl.trim());
+    if (!videoId) return;
+    const title = analyzeResult.title || `YouTube Song (${videoId})`;
+    // Check if already saved
+    const existingId = `yt-personal-${videoId}`;
+    if (personalSongs.some((s) => s.id === existingId)) {
+      alert('This YouTube song is already saved to Personal Songs.');
+      return;
+    }
+    const newEntry: SongEntry = {
+      id: existingId,
+      name: title,
+      source: 'personal',
+      youtubeVideoId: videoId,
+    };
+    setPersonalSongs((prev) => [newEntry, ...prev]);
+    alert(`"${title}" saved to Personal Songs!`);
   };
 
   function generateHeuristicBeatmapFromUrl(url: string, videoTitle?: string) {
@@ -819,7 +844,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const selectedIsBuilt = selectedSongId ? (builtSongIds?.has(selectedSongId) ?? false) : false;
   const canStart = selectedIsBuilt
     ? Boolean(selectedSong && selectedSong.file)
-    : Boolean(selectedSong && selectedDifficulty && (selectedSong.file || selectedSong.path));
+    : Boolean(selectedSong && selectedDifficulty && (selectedSong.file || selectedSong.path || selectedSong.youtubeVideoId));
 
   /* Handlers */
   const handleTabChange = useCallback((tab: SongTab) => {
@@ -970,6 +995,21 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     // Handle personal songs with File objects
     if (selectedSong.file) {
       onStartGame(selectedSong.file, selectedDifficulty, selectedSong.id, selectedSong.name, rate, mods);
+      return;
+    }
+
+    // Handle personal YouTube songs (saved from YouTube tab)
+    if (selectedSong.youtubeVideoId) {
+      onStartGame(
+        new Blob(), // dummy blob — YouTubeAudioEngine handles audio
+        selectedDifficulty,
+        selectedSong.id,
+        selectedSong.name,
+        rate,
+        mods,
+        undefined,
+        selectedSong.youtubeVideoId
+      );
       return;
     }
 
@@ -1188,6 +1228,26 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                       <div><strong>Duration:</strong> {Math.floor(analyzeResult.durationSeconds/60)}:{String(analyzeResult.durationSeconds%60).padStart(2,'0')}</div>
                       <div><strong>Estimated BPM:</strong> {analyzeResult.bpm}</div>
                       <div className="mt-2">Generated notes: {Array.isArray(analyzeResult.notes) ? analyzeResult.notes.length : 0}</div>
+
+                      {/* Difficulty selector for YouTube songs */}
+                      <div className="mt-3">
+                        <div className="mb-1 text-xs text-gray-400 font-semibold uppercase tracking-wide">Difficulty</div>
+                        <div className="flex gap-2 flex-wrap">
+                          {DIFFICULTIES.map((d) => (
+                            <button
+                              key={d.value}
+                              onClick={() => setYtDifficulty(d.value)}
+                              className={`rounded-md px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition ${
+                                ytDifficulty === d.value
+                                  ? `${d.color} text-white border-2 border-white shadow-[0_0_8px_rgba(255,255,255,0.3)]`
+                                  : 'bg-game-panel/60 text-gray-300 border border-gray-600 hover:border-white hover:text-white'
+                              }`}
+                            >
+                              {d.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       
                       <div className="flex gap-2 mt-4">
                         <button 
@@ -1195,7 +1255,13 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                           disabled={playLoading}
                           className="flex-1 rounded-md bg-sky-500 px-4 py-2 font-bold text-white hover:bg-sky-400 disabled:opacity-50"
                         >
-                          {playLoading ? 'Loading Audio...' : '▶ Play Song'}
+                          {playLoading ? 'Loading Audio...' : `▶ Play (${ytDifficulty.charAt(0).toUpperCase() + ytDifficulty.slice(1)})`}
+                        </button>
+                        <button
+                          onClick={() => handleSaveYouTubeToPersonal()}
+                          className="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500 transition"
+                        >
+                          💾 Save to Personal
                         </button>
                         <a className="rounded-md bg-game-panel/50 px-3 py-2 text-sm text-blue-300 underline" href={URL.createObjectURL(new Blob([JSON.stringify(analyzeResult, null, 2)], { type: 'application/json' }))} download={`beatmap-${analyzeResult.videoId}.json`}>JSON</a>
                       </div>

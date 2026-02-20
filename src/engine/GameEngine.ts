@@ -259,6 +259,9 @@ export class GameEngine extends EventEmitter<GameEventMap> {
       if (absMin > 0) mult = Math.max(mult, absMin);
     }
 
+    // Hard cap at 1.30x — prevents any speed spikes beyond this ceiling
+    mult = Math.min(mult, 1.30);
+
     return mult;
   }
 
@@ -292,11 +295,10 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
   /** Sensitivity multiplier applied to upward swings (mult > 1). */
   private getDifficultySensitivity(): number {
-    if (this.difficulty === 'hard') return 1.25;
-    if (this.difficulty === 'extreme') return 1.35;
-    // Slightly reduce deadly sensitivity so loud sections push speed less
-    // aggressively compared to extreme.
-    if (this.difficulty === 'deadly') return 1.30;
+    // Nerfed: reduced all values to prevent loud sections from spiking speed
+    if (this.difficulty === 'hard') return 1.10;
+    if (this.difficulty === 'extreme') return 1.15;
+    if (this.difficulty === 'deadly') return 1.10;
     return 1;
   }
 
