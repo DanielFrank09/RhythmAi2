@@ -151,7 +151,8 @@ interface SongSelectProps {
     songName: string, 
     playbackRate?: number, 
     mods?: { auto?: boolean; speedMod?: number },
-    externalNotes?: import('../../beatmap/BeatmapGenerator').BeatmapNote[]
+    externalNotes?: import('../../beatmap/BeatmapGenerator').BeatmapNote[],
+    youtubeVideoId?: string
   ) => void;
   onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string) => void;
   onEditBuiltMap?: (mapData: BuiltMapData) => void;
@@ -547,20 +548,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const [analyzeUrl, setAnalyzeUrl] = useState('');
   const [analyzeLoading, setAnalyzeLoading] = useState(false);
   const [analyzeResult, setAnalyzeResult] = useState<any | null>(null);
-  const [clientAudioBlob, setClientAudioBlob] = useState<Blob | null>(null);
-
-  // --- Client-side Piped extraction (browser IP isn't blocked by YouTube) ---
-  const PIPED_API_INSTANCES = [
-    'https://pipedapi.kavin.rocks',
-    'https://pipedapi.r4fo.com',
-    'https://piapi.ggtyler.dev',
-    'https://pipedapi.darkness.services',
-    'https://watchapi.whatever.social',
-    'https://api.piped.projectsegfau.lt',
-    'https://pipedapi.in.projectsegfau.lt',
-    'https://pipedapi.leptons.xyz',
-    'https://api.piped.yt',
-  ];
 
   const extractVideoId = (url: string): string | null => {
     if (/^[A-Za-z0-9_-]{11}$/.test(url)) return url;
@@ -576,95 +563,53 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     return null;
   };
 
-  const extractAudioFromPiped = async (videoId: string): Promise<{ title: string; audioUrl: string; duration: number } | null> => {
-    let instances = [...PIPED_API_INSTANCES];
-    // Try dynamic discovery
-    try {
-      const disc = await fetch('https://piped-instances.kavin.rocks/', { signal: AbortSignal.timeout(5000) });
-      if (disc.ok) {
-        const data = await disc.json();
-        const dynamic = (data as any[])
-          .filter((i: any) => i.api_url && i.up !== false)
-          .map((i: any) => (i.api_url as string).replace(/\/+$/, ''));
-        instances = [...new Set([...dynamic, ...instances])];
-      }
-    } catch { /* ignore */ }
-
-    console.log(`[Piped client] trying ${instances.length} instances for ${videoId}`);
-    for (const base of instances) {
-      try {
-        const resp = await fetch(`${base}/streams/${videoId}`, { signal: AbortSignal.timeout(8000) });
-        if (!resp.ok) { console.log(`[Piped client] ${base}: HTTP ${resp.status}`); continue; }
-        const data = await resp.json();
-        const audioStreams = ((data as any).audioStreams || [])
-          .filter((s: any) => s.url && s.mimeType?.startsWith('audio/'))
-          .sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
-        if (audioStreams.length > 0) {
-          console.log(`[Piped client] ${base}: got ${audioStreams.length} audio streams`);
-          return { title: (data as any).title || `YouTube ${videoId}`, audioUrl: audioStreams[0].url, duration: (data as any).duration || 0 };
-        }
-      } catch (e: any) { console.log(`[Piped client] ${base}: ${e.message}`); }
-    }
-    return null;
-  };
-
   const analyzeYouTube = async () => {
     if (!analyzeUrl.trim()) return;
     setAnalyzeLoading(true);
     setAnalyzeResult(null);
-    setClientAudioBlob(null);
     try {
-      // 1. Try server-side analysis first
+      // 1. Try server-side analysis first (may work if proxy instances recover)
       const endpoint = (import.meta as any).env.DEV
         ? 'http://localhost:5001/rhythm-ai-a12e3/us-central1/app/analyze-youtube'
         : '/api/analyze-youtube';
-      const resp = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: analyzeUrl.trim() }) });
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: analyzeUrl.trim() }),
+        signal: AbortSignal.timeout(30000),
+      });
       if (resp.ok) {
         const json = await resp.json();
         setAnalyzeResult(json);
         return;
       }
-
-      // 2. Server failed — try client-side Piped extraction
-      console.warn('Server analysis failed, trying client-side Piped extraction...', resp.status);
-      const videoId = extractVideoId(analyzeUrl.trim());
-      if (!videoId) throw new Error('Invalid YouTube URL');
-
-      const pipedInfo = await extractAudioFromPiped(videoId);
-      if (!pipedInfo) throw new Error('Could not extract audio from any Piped instance');
-
-      // Download audio from Piped proxy URL (browser IP → works)
-      console.log('[Piped client] downloading audio...');
-      const audioResp = await fetch(pipedInfo.audioUrl);
-      if (!audioResp.ok) throw new Error(`Audio download failed: HTTP ${audioResp.status}`);
-      const audioBlob = await audioResp.blob();
-      console.log(`[Piped client] downloaded ${audioBlob.size} bytes`);
-
-      // Send audio to server for beatmap analysis
-      const analyzeAudioEndpoint = (import.meta as any).env.DEV
-        ? `http://localhost:5001/rhythm-ai-a12e3/us-central1/app/analyze-audio?title=${encodeURIComponent(pipedInfo.title)}&videoId=${encodeURIComponent(videoId)}`
-        : `/api/analyze-audio?title=${encodeURIComponent(pipedInfo.title)}&videoId=${encodeURIComponent(videoId)}`;
-      const analyzeResp = await fetch(analyzeAudioEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: audioBlob,
-      });
-      if (!analyzeResp.ok) {
-        const errText = await analyzeResp.text().catch(() => '');
-        throw new Error(`Server audio analysis failed: ${analyzeResp.status} ${errText}`);
-      }
-      const json = await analyzeResp.json();
-      setAnalyzeResult(json);
-      setClientAudioBlob(audioBlob); // Save for playback
+      console.warn('Server analysis failed:', resp.status);
     } catch (e) {
-      console.error('Analyze failed', e);
-      // Fall back to local heuristic
-      console.warn('All analysis paths failed, using client-side heuristic fallback');
-      const fallback = generateHeuristicBeatmapFromUrl(analyzeUrl.trim());
-      setAnalyzeResult({ ...fallback, _fallback: true, _error: String(e) });
-    } finally {
-      setAnalyzeLoading(false);
+      console.warn('Server analysis error:', e);
     }
+
+    // 2. Server failed — generate heuristic beatmap + use YouTube IFrame for playback
+    const videoId = extractVideoId(analyzeUrl.trim());
+    if (!videoId) {
+      setAnalyzeResult({ _error: 'Invalid YouTube URL' });
+      setAnalyzeLoading(false);
+      return;
+    }
+
+    // Use YouTube oEmbed to get the title
+    let title = `YouTube ${videoId}`;
+    try {
+      const oembed = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`, { signal: AbortSignal.timeout(5000) });
+      if (oembed.ok) {
+        const data = await oembed.json();
+        title = data.title || title;
+      }
+    } catch {}
+
+    // Generate heuristic beatmap (YouTube IFrame will provide actual audio)
+    const fallback = generateHeuristicBeatmapFromUrl(analyzeUrl.trim(), title);
+    setAnalyzeResult({ ...fallback, _useYouTubePlayer: true });
+    setAnalyzeLoading(false);
   };
 
   const [playLoading, setPlayLoading] = useState(false);
@@ -673,57 +618,34 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     if (!analyzeResult || !analyzeUrl.trim()) return;
     setPlayLoading(true);
     try {
-      let blob: Blob;
+      const videoId = extractVideoId(analyzeUrl.trim());
 
-      if (clientAudioBlob) {
-        // We already have audio from client-side Piped extraction
-        blob = clientAudioBlob;
-      } else {
-        // Try server-side streaming first
-        const streamEndpoint = (import.meta as any).env.DEV
-          ? `http://localhost:5001/rhythm-ai-a12e3/us-central1/app/stream-youtube?url=${encodeURIComponent(analyzeUrl.trim())}`
-          : `/api/stream-youtube?url=${encodeURIComponent(analyzeUrl.trim())}`;
-        
-        const resp = await fetch(streamEndpoint);
-        if (resp.ok) {
-          blob = await resp.blob();
-        } else {
-          // Server streaming failed — try client-side Piped extraction
-          console.warn('Server stream failed, trying client-side Piped...');
-          const videoId = extractVideoId(analyzeUrl.trim());
-          if (!videoId) throw new Error('Invalid YouTube URL');
-          const pipedInfo = await extractAudioFromPiped(videoId);
-          if (!pipedInfo) throw new Error('Could not extract audio');
-          const audioResp = await fetch(pipedInfo.audioUrl);
-          if (!audioResp.ok) throw new Error('Audio download failed');
-          blob = await audioResp.blob();
-        }
-      }
-      
       // Convert timeMs to time (seconds) if needed by engine
       const mappedNotes = (analyzeResult.notes || []).map((n: any) => ({
-        time: (n.timeMs || 0) / 1000,
+        time: n.time != null ? n.time : (n.timeMs || 0) / 1000,
         lane: (n.lane || 0)
       }));
 
+      // Use YouTube IFrame Player for playback (always works)
       onStartGame(
-        blob,
+        new Blob(), // dummy blob — YouTubeAudioEngine handles audio
         selectedDifficulty ?? 'medium',
-        `yt-${analyzeResult.videoId}`,
+        `yt-${videoId || analyzeResult.videoId}`,
         analyzeResult.title || 'YouTube Song',
         1,
         { auto: autoModEnabled },
-        mappedNotes
+        mappedNotes,
+        videoId || analyzeResult.videoId // YouTube video ID triggers IFrame Player
       );
     } catch (e) {
       console.error('Play failed', e);
-      alert('Failed to play YouTube audio. Try again or check the URL.');
+      alert('Failed to start YouTube playback. Please try again.');
     } finally {
       setPlayLoading(false);
     }
   };
 
-  function generateHeuristicBeatmapFromUrl(url: string) {
+  function generateHeuristicBeatmapFromUrl(url: string, videoTitle?: string) {
     // Extract a video id if present to use as a pseudo-seed
     let vid = 'unknown';
     try {
@@ -731,20 +653,33 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       if (m && m[1]) vid = m[1];
     } catch {}
 
-    const durationSeconds = 180; // reasonable default
+    const durationSeconds = 210; // 3.5 min reasonable default
     const bpm = 120;
-    const beatMs = 60000 / bpm;
+    const beatSec = 60 / bpm;
     const notes = [] as any[];
-    let t = 0;
+    let t = 1.0; // start 1 second in
     let i = 0;
-    const lanes = 4;
-    while (t < durationSeconds * 1000) {
-      notes.push({ timeMs: Math.round(t), lane: (i % lanes) + 1 });
+
+    // Create more musical patterns: alternating, doubles, runs
+    const patterns = [
+      [0], [1], [2], [3],           // singles
+      [0], [2], [1], [3],           // alternating
+      [0, 2], [1, 3],               // doubles
+      [0], [1], [2], [3],           // singles again
+      [3], [2], [1], [0],           // reverse run
+      [0], [3], [1], [2],           // mixed
+    ];
+
+    while (t < durationSeconds - 1) {
+      const pattern = patterns[i % patterns.length];
+      for (const lane of pattern) {
+        notes.push({ time: t, lane });
+      }
       i++;
-      t += beatMs; // one note per beat
+      t += beatSec;
     }
 
-    return { videoId: vid, title: `Heuristic (${vid})`, durationSeconds, bpm, notes };
+    return { videoId: vid, title: videoTitle || `YouTube Song (${vid})`, durationSeconds, bpm, notes };
   }
 
   

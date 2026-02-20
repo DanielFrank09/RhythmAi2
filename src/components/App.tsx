@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { AudioEngine } from '../audio/AudioEngine';
+import { YouTubeAudioEngine } from '../audio/YouTubeAudioEngine';
 import { AudioEngineEvent } from '../audio/types';
 import { BeatmapGenerator, type Difficulty, type GeneratedBeatmap, type BeatmapNote } from '../beatmap/BeatmapGenerator';
 import { GameEngine, GameEvent, GameState, TargetFPS, type ScoreState, HitJudgment } from '../engine/GameEngine';
@@ -563,6 +564,8 @@ export function App() {
   }, []);
 
   // ── Start Game ─────────────────────────────────────────────────────────
+  const youtubeEngineRef = useRef<YouTubeAudioEngine | null>(null);
+
   const handleStartGame = useCallback(async (
     file: File | Blob, 
     difficulty: Difficulty, 
@@ -570,7 +573,8 @@ export function App() {
     songName: string, 
     playbackRate = 1, 
     mods?: { auto?: boolean; speedMod?: number },
-    externalNotes?: BeatmapNote[]
+    externalNotes?: BeatmapNote[],
+    youtubeVideoId?: string
   ) => {
     try {
       setIsLoadingBeatmap(true);
@@ -586,6 +590,93 @@ export function App() {
       setIsPaused(false);
       setAppState('loading');
 
+      // ── YouTube IFrame Player path ──────────────────────────────────
+      if (youtubeVideoId) {
+        // Dispose previous YouTube engine if any
+        if (youtubeEngineRef.current) {
+          await youtubeEngineRef.current.dispose();
+        }
+        const ytEngine = new YouTubeAudioEngine({ audioOffset: 0, volume: musicVolume, playbackRate });
+        youtubeEngineRef.current = ytEngine;
+
+        await ytEngine.load(youtubeVideoId);
+        setBeatmapProgress(30);
+
+        const duration = ytEngine.getDuration();
+
+        // Use external notes (heuristic beatmap) or generate one
+        let beatmap: GeneratedBeatmap;
+        if (externalNotes && externalNotes.length > 0) {
+          beatmap = {
+            notes: externalNotes,
+            bpm: 120,
+            duration: duration,
+            difficulty,
+            laneCount: 4
+          };
+        } else {
+          // Generate heuristic beatmap based on duration
+          const bpm = 120;
+          const beatSec = 60 / bpm;
+          const notes: BeatmapNote[] = [];
+          let t = 1; // start 1 second in
+          let idx = 0;
+          while (t < duration - 1) {
+            notes.push({ time: t, lane: idx % 4 });
+            idx++;
+            t += beatSec;
+          }
+          beatmap = { notes, bpm, duration, difficulty, laneCount: 4 };
+        }
+        setBeatmapProgress(100);
+
+        // Store for restart
+        currentSongRef.current = { file: new File([], songName), difficulty, beatmap, songId, songName };
+        currentModsRef.current = mods ?? null;
+        if (externalNotes) (currentSongRef.current as any).externalNotes = externalNotes;
+        (currentSongRef.current as any).youtubeVideoId = youtubeVideoId;
+
+        // Dispose old game engine
+        gameEngineRef.current?.dispose();
+
+        // Cast YouTubeAudioEngine as AudioEngine (compatible interface)
+        const gameEngine = createGameEngine(ytEngine as unknown as AudioEngine);
+        if (!gameEngine) throw new Error('Canvas not available');
+        gameEngineRef.current = gameEngine;
+        try { gameEngine.setDifficulty(difficulty); } catch {}
+        try { gameEngine.setAutoPlay(Boolean(mods?.auto)); } catch {}
+
+        // Load beatmap
+        gameEngine.loadBeatmap(beatmap.notes);
+
+        // Reset UI
+        setScore({ ...INITIAL_SCORE });
+        setProgress(0);
+        setLastJudgment(null);
+        setHealth(1);
+        healthRef.current = 1;
+        setGameOutcome('win');
+        gameOutcomeRef.current = 'win';
+        failTriggeredRef.current = false;
+
+        // Start YouTube playback
+        await ytEngine.play();
+        gameEngine.start();
+        clearAudioEndedListener();
+        audioEndedUnsubscribeRef.current = ytEngine.on(AudioEngineEvent.ENDED, () => {
+          if (gameEngineRef.current && gameEngineRef.current.getState() === GameState.PLAYING) {
+            stopUIUpdates();
+            gameEngineRef.current.endGame();
+          }
+        });
+        // Use ytEngine for UI updates (cast for compatibility)
+        startUIUpdates(ytEngine as unknown as AudioEngine);
+        setAppState('playing');
+        setTimeout(() => gameEngine.resize(), 0);
+        return; // done – skip normal audio path
+      }
+
+      // ── Normal Audio File path ──────────────────────────────────────────
       // Create AudioEngine if needed
       if (!audioEngineRef.current) {
         audioEngineRef.current = new AudioEngine({ audioOffset: 0, volume: musicVolume, playbackRate });

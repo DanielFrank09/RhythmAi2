@@ -9,6 +9,17 @@
 </head>
 <body>
     <div id="root"></div>
+    <!-- YouTube IFrame Player API (loaded async, creates window.YT) -->
+    <script>
+      var tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      var firstScriptTag = document.getElementsByTagName('script')[0];
+      firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+      // Global promise that resolves when the YT API is ready
+      window.__ytApiReady = new Promise(function(resolve) {
+        window.onYouTubeIframeAPIReady = function() { resolve(); };
+      });
+    </script>
     <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>
