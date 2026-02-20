@@ -1,7 +1,6 @@
 const express = require('express');
 const cors = require('cors');
 const fetch = (...args) => import('node-fetch').then(({default: f}) => f(...args));
-const youtubedl = require('youtube-dl-exec');
 const ffmpegPath = require('ffmpeg-static');
 const fs = require('fs/promises');
 const path = require('path');
@@ -19,19 +18,378 @@ const LANE_COUNT = 4;
 
 const PIPED_INSTANCES = [
   'https://pipedapi.kavin.rocks',
-  'https://pipedapi.adminforge.de',
-  'https://api.piped.yt',
+  'https://pipedapi.r4fo.com',
+  'https://piapi.ggtyler.dev',
+  'https://pipedapi.darkness.services',
+  'https://watchapi.whatever.social',
+  'https://api.piped.projectsegfau.lt',
+  'https://pipedapi.in.projectsegfau.lt',
+  'https://pipedapi.leptons.xyz',
+];
+
+const INVIDIOUS_INSTANCES = [
+  'https://vid.puffyan.us',
+  'https://invidious.snopyta.org',
+  'https://yewtu.be',
+  'https://inv.nadeko.net',
+  'https://invidious.nerdvpn.de',
+  'https://invidious.io.lol',
+  'https://iv.ggtyler.dev',
+  'https://inv.tux.pizza',
+];
+
+const COBALT_INSTANCES = [
+  'https://api.cobalt.tools',
 ];
 
 function normalizeBase(url) { return url.replace(/\/+$/, ''); }
 
+/* ─── Dynamic Instance Discovery ─── */
+
 async function getDynamicPipedInstances() {
   try {
-    const resp = await fetch('https://piped-instances.kavin.rocks/');
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 5000);
+    const resp = await fetch('https://piped-instances.kavin.rocks/', {
+      headers: { 'User-Agent': 'RhythmAI/1.0' },
+      signal: controller.signal,
+    });
+    clearTimeout(t);
     if (!resp.ok) return [];
     const data = await resp.json();
-    return data.map(i => i.api_url).filter(Boolean).map(normalizeBase);
-  } catch (e) { return []; }
+    return data
+      .filter(i => i.api_url && i.up !== false)
+      .map(i => normalizeBase(i.api_url));
+  } catch (e) {
+    console.log(`dynamic piped discovery failed: ${e.message}`);
+    return [];
+  }
+}
+
+async function getDynamicInvidiousInstances() {
+  try {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 5000);
+    const resp = await fetch('https://api.invidious.io/instances.json?sort_by=health', {
+      headers: { 'User-Agent': 'RhythmAI/1.0' },
+      signal: controller.signal,
+    });
+    clearTimeout(t);
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return data
+      .filter(([, info]) => info.type === 'https' && info.api)
+      .map(([, info]) => normalizeBase(info.uri))
+      .slice(0, 15);
+  } catch (e) {
+    console.log(`dynamic invidious discovery failed: ${e.message}`);
+    return [];
+  }
+}
+
+/* ─── YouTube Innertube API (direct, what yt-dlp uses internally) ─── */
+
+const INNERTUBE_CLIENTS = [
+  {
+    name: 'IOS',
+    body: {
+      context: {
+        client: {
+          clientName: 'IOS',
+          clientVersion: '19.29.1',
+          deviceMake: 'Apple',
+          deviceModel: 'iPhone16,2',
+          hl: 'en',
+          gl: 'US',
+          osName: 'iPhone',
+          osVersion: '17.5.1.21F90',
+        }
+      },
+      contentCheckOk: true,
+      racyCheckOk: true,
+    },
+    ua: 'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
+  },
+  {
+    name: 'ANDROID',
+    body: {
+      context: {
+        client: {
+          clientName: 'ANDROID',
+          clientVersion: '19.29.37',
+          androidSdkVersion: 30,
+          hl: 'en',
+          gl: 'US',
+          osName: 'Android',
+          osVersion: '11',
+        }
+      },
+      contentCheckOk: true,
+      racyCheckOk: true,
+    },
+    ua: 'com.google.android.youtube/19.29.37 (Linux; U; Android 11) gzip',
+  },
+  {
+    name: 'TV_EMBEDDED',
+    body: {
+      context: {
+        client: {
+          clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+          clientVersion: '2.0',
+          hl: 'en',
+          gl: 'US',
+        },
+        thirdParty: { embedUrl: 'https://www.google.com' },
+      },
+      contentCheckOk: true,
+      racyCheckOk: true,
+    },
+    ua: 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36',
+  },
+  {
+    name: 'WEB',
+    body: {
+      context: {
+        client: {
+          clientName: 'WEB',
+          clientVersion: '2.20240726.00.00',
+          hl: 'en',
+          gl: 'US',
+        }
+      },
+      contentCheckOk: true,
+      racyCheckOk: true,
+    },
+    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  },
+];
+
+async function getAudioFromInnertube(videoId) {
+  for (const client of INNERTUBE_CLIENTS) {
+    try {
+      const body = { ...client.body, videoId };
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 12000);
+      const resp = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': client.ua,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      if (!resp.ok) {
+        console.log(`innertube ${client.name}: HTTP ${resp.status}`);
+        continue;
+      }
+      const data = await resp.json();
+      const status = data.playabilityStatus?.status;
+      if (status !== 'OK') {
+        console.log(`innertube ${client.name}: playability=${status} reason=${data.playabilityStatus?.reason || 'none'}`);
+        continue;
+      }
+      // Prefer adaptiveFormats with direct URL (no signatureCipher)
+      const formats = (data.streamingData?.adaptiveFormats || [])
+        .filter(f => f.mimeType?.startsWith('audio/') && f.url)
+        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      if (formats.length > 0) {
+        const best = formats[0];
+        console.log(`innertube ${client.name}: got ${formats.length} audio streams, best bitrate=${best.bitrate}`);
+        return {
+          title: data.videoDetails?.title || `YouTube ${videoId}`,
+          audioUrl: best.url,
+          duration: parseInt(data.videoDetails?.lengthSeconds || '0', 10),
+          mimeType: best.mimeType.split(';')[0],
+          source: `innertube:${client.name}`,
+        };
+      }
+      const allFormats = data.streamingData?.adaptiveFormats || [];
+      const ciphered = allFormats.filter(f => f.mimeType?.startsWith('audio/') && f.signatureCipher);
+      console.log(`innertube ${client.name}: ${allFormats.length} formats, ${ciphered.length} ciphered (unusable), 0 direct`);
+    } catch (e) {
+      console.log(`innertube ${client.name}: ${e.message}`);
+    }
+  }
+  return null;
+}
+
+/* ─── Cobalt API (v10 format) ─── */
+
+async function getAudioFromCobalt(videoId) {
+  const ytUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  for (const cobaltBase of COBALT_INSTANCES) {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 15000);
+      const r = await fetch(`${cobaltBase}/`, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'RhythmAI/1.0',
+        },
+        body: JSON.stringify({
+          url: ytUrl,
+          downloadMode: 'audio',
+          audioFormat: 'mp3',
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      if (!r.ok) {
+        const body = await r.text().catch(() => '');
+        console.log(`cobalt ${cobaltBase}: HTTP ${r.status} ${body.slice(0,200)}`);
+        continue;
+      }
+      const data = await r.json();
+      const audioUrl = data.url || data.audio;
+      if (audioUrl) {
+        console.log(`cobalt ${cobaltBase}: got URL, status=${data.status}`);
+        return {
+          title: data.filename || `YouTube ${videoId}`,
+          audioUrl,
+          duration: 0,
+          mimeType: 'audio/mpeg',
+          source: `cobalt:${cobaltBase}`,
+        };
+      }
+      console.log(`cobalt ${cobaltBase}: no url in response: ${JSON.stringify(data).slice(0,200)}`);
+    } catch (e) {
+      console.log(`cobalt ${cobaltBase}: ${e.message}`);
+    }
+  }
+  return null;
+}
+
+/* ─── Main proxy chain ─── */
+
+async function getAudioInfoFromProxies(videoId) {
+  const errors = [];
+
+  // 1. Try YouTube Innertube API first (most reliable, direct to YouTube)
+  console.log('Trying YouTube Innertube API...');
+  try {
+    const innertubeResult = await getAudioFromInnertube(videoId);
+    if (innertubeResult) {
+      console.log(`Got audio from ${innertubeResult.source}`);
+      return innertubeResult;
+    }
+    errors.push('innertube: no direct audio URLs');
+  } catch (e) {
+    errors.push(`innertube: ${e.message}`);
+  }
+
+  // 2. Try Piped instances
+  let pipedCandidates;
+  try {
+    const dynamic = await getDynamicPipedInstances();
+    pipedCandidates = Array.from(new Set([
+      ...dynamic,
+      ...PIPED_INSTANCES.map(normalizeBase),
+    ]));
+    console.log(`Trying ${pipedCandidates.length} Piped instances`);
+  } catch {
+    pipedCandidates = PIPED_INSTANCES.map(normalizeBase);
+  }
+
+  for (const base of pipedCandidates) {
+    try {
+      const url = `${base}/streams/${videoId}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const r = await fetch(url, {
+        headers: { 'User-Agent': 'RhythmAI/1.0' },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!r.ok) {
+        errors.push(`piped ${base}: HTTP ${r.status}`);
+        continue;
+      }
+      const data = await r.json();
+      const audioStreams = (data.audioStreams || [])
+        .filter(s => s.url && s.mimeType && s.mimeType.startsWith('audio/'))
+        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      if (audioStreams.length > 0) {
+        console.log(`Got audio from piped ${base}: ${audioStreams.length} streams`);
+        return {
+          title: data.title || `YouTube ${videoId}`,
+          audioUrl: audioStreams[0].url,
+          duration: data.duration || 0,
+          mimeType: audioStreams[0].mimeType,
+          source: `piped:${base}`,
+        };
+      }
+      errors.push(`piped ${base}: no audio streams in response`);
+    } catch (e) {
+      errors.push(`piped ${base}: ${e.message}`);
+    }
+  }
+
+  // 3. Try Invidious instances
+  let invCandidates;
+  try {
+    const dynamic = await getDynamicInvidiousInstances();
+    invCandidates = Array.from(new Set([
+      ...dynamic,
+      ...INVIDIOUS_INSTANCES.map(normalizeBase),
+    ]));
+    console.log(`Trying ${invCandidates.length} Invidious instances`);
+  } catch {
+    invCandidates = INVIDIOUS_INSTANCES.map(normalizeBase);
+  }
+
+  for (const base of invCandidates) {
+    try {
+      const url = `${base}/api/v1/videos/${videoId}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const r = await fetch(url, {
+        headers: { 'User-Agent': 'RhythmAI/1.0' },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!r.ok) {
+        errors.push(`invidious ${base}: HTTP ${r.status}`);
+        continue;
+      }
+      const data = await r.json();
+      const audioStreams = (data.adaptiveFormats || [])
+        .filter(f => f.type && f.type.startsWith('audio/') && f.url)
+        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      if (audioStreams.length > 0) {
+        console.log(`Got audio from invidious ${base}: ${audioStreams.length} streams`);
+        return {
+          title: data.title || `YouTube ${videoId}`,
+          audioUrl: audioStreams[0].url,
+          duration: data.lengthSeconds || 0,
+          mimeType: audioStreams[0].type.split(';')[0],
+          source: `invidious:${base}`,
+        };
+      }
+      errors.push(`invidious ${base}: no audio formats`);
+    } catch (e) {
+      errors.push(`invidious ${base}: ${e.message}`);
+    }
+  }
+
+  // 4. Try cobalt.tools as last resort
+  console.log('Piped/Invidious failed, trying cobalt.tools...');
+  try {
+    const cobaltResult = await getAudioFromCobalt(videoId);
+    if (cobaltResult) {
+      console.log(`Got audio from cobalt: ${cobaltResult.source}`);
+      return cobaltResult;
+    }
+    errors.push('cobalt: no result');
+  } catch (e) {
+    errors.push(`cobalt: ${e.message}`);
+  }
+
+  console.error('All proxy sources failed:', errors.join(' | '));
+  return null;
 }
 
 // Support both '/youtube-search' and '/api/youtube-search' (hosting rewrites may preserve '/api' prefix)
@@ -231,23 +589,74 @@ async function cleanupDir(dirPath) {
   }
 }
 
+/**
+ * Analyze raw audio uploaded by the client.
+ * Accepts binary audio body (any format ffmpeg can read).
+ * Firebase Cloud Functions provides req.rawBody as a Buffer.
+ */
+app.post(['/analyze-audio', '/api/analyze-audio'], async (req, res) => {
+  const title = (req.query.title || 'Uploaded Audio').toString();
+  const videoId = (req.query.videoId || '').toString();
+
+  // Firebase Functions provides rawBody; fallback to body if running locally
+  const rawBody = req.rawBody || req.body;
+  const audioBuffer = Buffer.isBuffer(rawBody) ? rawBody : null;
+
+  if (!audioBuffer || audioBuffer.length === 0) {
+    return res.status(400).json({ error: 'no audio data received. Send raw audio bytes with Content-Type: application/octet-stream' });
+  }
+
+  console.log(`analyze-audio: received ${audioBuffer.length} bytes, title=${title}, videoId=${videoId}`);
+
+  if (!ffmpegPath) {
+    return res.status(500).json({ error: 'ffmpeg binary unavailable on server' });
+  }
+
+  const tmpDir = path.join(os.tmpdir(), `rhythm-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`);
+  await fs.mkdir(tmpDir, { recursive: true });
+  const audioFile = path.join(tmpDir, 'input.audio');
+
+  try {
+    await fs.writeFile(audioFile, audioBuffer);
+
+    const ffmpegArgs = [
+      '-hide_banner', '-loglevel', 'error',
+      '-i', audioFile,
+      '-ac', '1',
+      '-ar', String(TARGET_SAMPLE_RATE),
+      '-f', 's16le',
+      'pipe:1',
+    ];
+
+    const { stdout: pcmBuffer } = await runCommand(ffmpegPath, ffmpegArgs);
+    const beatmap = generateBeatmapFromPcmBuffer(pcmBuffer, TARGET_SAMPLE_RATE);
+
+    return res.json({
+      videoId: videoId || undefined,
+      title,
+      durationSeconds: Math.round(beatmap.durationSeconds * 1000) / 1000,
+      bpm: beatmap.bpm,
+      notes: beatmap.notes,
+      noteCount: beatmap.notes.length,
+      generatedBy: 'client-audio-ffmpeg',
+    });
+  } catch (e) {
+    console.error('analyze-audio error', e);
+    return res.status(500).json({ error: 'analysis failed: ' + (e?.message || e) });
+  } finally {
+    await cleanupDir(tmpDir);
+  }
+});
+
 app.post(['/yt-to-mp3', '/api/yt-to-mp3'], async (req, res) => {
   const url = (req.body?.url || '').toString();
   if (!url) return res.status(400).json({ error: 'missing url' });
   const videoId = extractYouTubeVideoId(url);
   if (!videoId) return res.status(400).json({ error: 'invalid youtube url' });
   try {
-    const infoRaw = await youtubedl(url, {
-      dumpSingleJson: true,
-      noWarnings: true,
-      noCheckCertificates: true,
-      preferFreeFormats: true,
-      format: 'bestaudio/best',
-    });
-    const info = typeof infoRaw === 'string' ? JSON.parse(infoRaw) : infoRaw;
-    const audioUrl = info?.url || info?.requested_downloads?.[0]?.url;
-    if (!audioUrl) return res.status(502).json({ error: 'no audio stream found' });
-    return res.json({ title: info?.title || `YouTube ${videoId}`, audioUrl, note: 'yt-dlp' });
+    const info = await getAudioInfoFromProxies(videoId);
+    if (!info || !info.audioUrl) return res.status(502).json({ error: 'no audio stream found via proxy instances' });
+    return res.json({ title: info.title, audioUrl: info.audioUrl, note: info.source });
   } catch (e) {
     console.error('yt-to-mp3 error', e);
     return res.status(502).json({ error: 'extract failed: ' + (e?.message || e) });
@@ -265,64 +674,31 @@ async function handleAnalyzeYouTube(req, res) {
     return res.status(500).json({ error: 'ffmpeg binary unavailable on server' });
   }
 
-  const tmpRoot = path.join(os.tmpdir(), `rhythm-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`);
-  const outputTemplate = path.join(tmpRoot, '%(id)s.%(ext)s');
-
   try {
-    await fs.mkdir(tmpRoot, { recursive: true });
-
-    // Use yt-dlp for metadata — ytdl-core is blocked by YouTube on Cloud Function IPs
-    let title = `YouTube ${videoId}`;
-    let sourceDuration = 0;
-    try {
-      const infoRaw = await youtubedl(url, {
-        dumpSingleJson: true,
-        noWarnings: true,
-        noCheckCertificates: true,
-        preferFreeFormats: true,
-      });
-      const infoData = typeof infoRaw === 'string' ? JSON.parse(infoRaw) : infoRaw;
-      title = infoData?.title || title;
-      sourceDuration = Number(infoData?.duration || 0);
-    } catch (infoErr) {
-      console.warn('yt-dlp metadata fetch failed, proceeding without duration check:', infoErr?.message);
+    // Get audio URL from Piped/Invidious proxy instances
+    const info = await getAudioInfoFromProxies(videoId);
+    if (!info || !info.audioUrl) {
+      return res.status(502).json({ error: 'could not find audio stream via proxy instances' });
     }
+
+    const title = info.title;
+    const sourceDuration = info.duration || 0;
     if (sourceDuration > 0 && sourceDuration > MAX_ANALYZE_SECONDS) {
       return res.status(400).json({ error: `video too long (max ${MAX_ANALYZE_SECONDS / 60} minutes)` });
     }
 
-    await youtubedl(url, {
-      extractAudio: true,
-      audioFormat: 'mp3',
-      audioQuality: 0,
-      noPlaylist: true,
-      output: outputTemplate,
-      ffmpegLocation: ffmpegPath,
-      preferFreeFormats: true,
-      noWarnings: true,
-      restrictFilenames: true,
-    });
-
-    const files = await fs.readdir(tmpRoot);
-    const audioName = files.find((name) =>
-      name.endsWith('.mp3') || name.endsWith('.m4a') || name.endsWith('.opus') || name.endsWith('.webm') || name.endsWith('.ogg')
-    );
-    if (!audioName) {
-      return res.status(502).json({ error: 'yt-dlp did not produce audio output. Files: ' + files.join(', ') });
-    }
-    const mp3Path = path.join(tmpRoot, audioName);
-
+    // Use ffmpeg to download from the audio URL and decode to raw PCM in one step
     const ffmpegArgs = [
       '-hide_banner',
       '-loglevel', 'error',
-      '-i', mp3Path,
+      '-i', info.audioUrl,
       '-ac', '1',
       '-ar', String(TARGET_SAMPLE_RATE),
       '-f', 's16le',
       'pipe:1',
     ];
 
-    const { stdout: pcmBuffer } = await runCommand(ffmpegPath, ffmpegArgs, { cwd: tmpRoot });
+    const { stdout: pcmBuffer } = await runCommand(ffmpegPath, ffmpegArgs);
     const beatmap = generateBeatmapFromPcmBuffer(pcmBuffer, TARGET_SAMPLE_RATE);
 
     return res.json({
@@ -333,14 +709,12 @@ async function handleAnalyzeYouTube(req, res) {
       bpm: beatmap.bpm,
       notes: beatmap.notes,
       noteCount: beatmap.notes.length,
-      generatedBy: 'cloudrun-yt-dlp-ffmpeg',
+      generatedBy: 'piped-ffmpeg',
     });
   } catch (e) {
     console.error('analyze error', e);
     const message = typeof e?.message === 'string' ? e.message : 'analyze failed';
     return res.status(502).json({ error: message });
-  } finally {
-    await cleanupDir(tmpRoot);
   }
 }
 
@@ -351,32 +725,45 @@ app.get(['/stream-youtube', '/api/stream-youtube'], async (req, res) => {
   const url = (req.query.url || '').toString();
   if (!url) return res.status(400).send('missing url');
   if (!isLikelyYouTubeUrl(url)) return res.status(400).send('invalid youtube url');
+  const videoId = extractYouTubeVideoId(url);
+  if (!videoId) return res.status(400).send('invalid youtube url');
 
   try {
+    // Get audio URL from Piped/Invidious
+    const info = await getAudioInfoFromProxies(videoId);
+    if (!info || !info.audioUrl) {
+      return res.status(502).send('no audio stream found');
+    }
+
+    // Use ffmpeg to convert to mp3 and stream
     res.setHeader('Content-Type', 'audio/mpeg');
-    const child = spawn(youtubedl.getPath(), [
-      url,
-      '--extract-audio',
-      '--audio-format', 'mp3',
-      '--output', '-',
-      '--no-playlist',
-      '--ffmpeg-location', ffmpegPath,
-      '--quiet',
-      '--no-warnings'
+    const child = spawn(ffmpegPath, [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-i', info.audioUrl,
+      '-f', 'mp3',
+      '-ab', '128k',
+      'pipe:1',
     ]);
 
     child.stdout.pipe(res);
     child.stderr.on('data', (data) => console.error(`stream stderr: ${data}`));
     child.on('close', (code) => {
       if (code !== 0) console.error(`stream exited with code ${code}`);
+      if (!res.writableEnded) res.end();
+    });
+    child.on('error', (err) => {
+      console.error('stream spawn error', err);
+      if (!res.headersSent) res.status(500).send('stream failed');
+      else res.end();
     });
     
     req.on('close', () => {
-      child.kill();
+      try { child.kill(); } catch {}
     });
   } catch (e) {
     console.error('stream error', e);
-    res.status(500).send('stream failed');
+    if (!res.headersSent) res.status(500).send('stream failed');
   }
 });
 
