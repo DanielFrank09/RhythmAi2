@@ -155,7 +155,8 @@ interface SongSelectProps {
     playbackRate?: number, 
     mods?: { auto?: boolean; speedMod?: number },
     externalNotes?: import('../../beatmap/BeatmapGenerator').BeatmapNote[],
-    youtubeVideoId?: string
+    youtubeVideoId?: string,
+    externalSpeedMap?: Array<{ time: number; multiplier: number }>
   ) => void;
   onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string) => void;
   onEditBuiltMap?: (mapData: BuiltMapData) => void;
@@ -639,7 +640,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         1,
         { auto: autoModEnabled },
         mappedNotes,
-        videoId || analyzeResult.videoId // YouTube video ID triggers IFrame Player
+        videoId || analyzeResult.videoId, // YouTube video ID triggers IFrame Player
+        analyzeResult.speedMap // pass heuristic speed map
       );
     } catch (e) {
       console.error('Play failed', e);
@@ -704,7 +706,34 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       t += beatSec;
     }
 
-    return { videoId: vid, title: videoTitle || `YouTube Song (${vid})`, durationSeconds, bpm, notes };
+    // Generate heuristic speed map — simulate energy curves that build up
+    // during choruses and calm down during verses. Uses a seeded oscillation
+    // driven by the video ID so each song gets a unique but deterministic
+    // energy profile. Capped at 1.30x.
+    const speedMap: Array<{ time: number; multiplier: number }> = [];
+    let seedHash = 0;
+    for (let c = 0; c < vid.length; c++) {
+      seedHash = ((seedHash << 5) - seedHash + vid.charCodeAt(c)) | 0;
+    }
+    const seedF = (Math.abs(seedHash) % 10000) / 10000; // 0..1 deterministic seed
+    // Simulate verse/chorus structure with overlapping sine waves
+    for (let s = 0; s < durationSeconds; s += 2) {
+      // Primary wave: ~30s period (verse/chorus cycle)
+      const wave1 = Math.sin((2 * Math.PI * s) / (28 + seedF * 10));
+      // Secondary wave: ~12s period (build-ups within sections)
+      const wave2 = Math.sin((2 * Math.PI * s) / (10 + seedF * 6)) * 0.3;
+      // Gradual build-up from start of song
+      const buildUp = Math.min(1, s / 30);
+      // Calm-down towards end
+      const windDown = s > durationSeconds - 20 ? Math.max(0.6, 1 - (s - (durationSeconds - 20)) / 25) : 1;
+      // Combine: base 1.0, modulated by energy waves
+      let mult = 1.0 + (wave1 * 0.15 + wave2 * 0.08) * buildUp * windDown;
+      mult = Math.max(0.80, Math.min(1.30, mult));
+      speedMap.push({ time: s, multiplier: Number(mult.toFixed(3)) });
+    }
+    speedMap.unshift({ time: 0, multiplier: 1.0 });
+
+    return { videoId: vid, title: videoTitle || `YouTube Song (${vid})`, durationSeconds, bpm, notes, speedMap };
   }
 
   

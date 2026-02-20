@@ -574,7 +574,8 @@ export function App() {
     playbackRate = 1, 
     mods?: { auto?: boolean; speedMod?: number },
     externalNotes?: BeatmapNote[],
-    youtubeVideoId?: string
+    youtubeVideoId?: string,
+    externalSpeedMap?: Array<{ time: number; multiplier: number }>
   ) => {
     try {
       setIsLoadingBeatmap(true);
@@ -612,7 +613,8 @@ export function App() {
             bpm: 120,
             duration: duration,
             difficulty,
-            laneCount: 4
+            laneCount: 4,
+            speedMap: externalSpeedMap,
           };
         } else {
           // Generate heuristic beatmap based on duration
@@ -626,7 +628,17 @@ export function App() {
             idx++;
             t += beatSec;
           }
-          beatmap = { notes, bpm, duration, difficulty, laneCount: 4 };
+          // Generate a basic speed map for fallback too
+          const fallbackSpeedMap: Array<{ time: number; multiplier: number }> = [{ time: 0, multiplier: 1 }];
+          for (let s = 2; s < duration; s += 2) {
+            const wave = Math.sin((2 * Math.PI * s) / 30);
+            const buildUp = Math.min(1, s / 25);
+            const windDown = s > duration - 15 ? Math.max(0.7, 1 - (s - (duration - 15)) / 20) : 1;
+            let m = 1.0 + wave * 0.12 * buildUp * windDown;
+            m = Math.max(0.85, Math.min(1.30, m));
+            fallbackSpeedMap.push({ time: s, multiplier: Number(m.toFixed(3)) });
+          }
+          beatmap = { notes, bpm, duration, difficulty, laneCount: 4, speedMap: fallbackSpeedMap };
         }
         setBeatmapProgress(100);
 
@@ -648,6 +660,13 @@ export function App() {
 
         // Load beatmap
         gameEngine.loadBeatmap(beatmap.notes);
+
+        // Apply adaptive speed map if present (energy-based speed changes)
+        if ((beatmap as any).speedMap) {
+          try {
+            gameEngine.setSpeedMap((beatmap as any).speedMap);
+          } catch {}
+        }
 
         // Reset UI
         setScore({ ...INITIAL_SCORE });
