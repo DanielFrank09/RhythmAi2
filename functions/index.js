@@ -1,7 +1,6 @@
 const express = require('express');
 const cors = require('cors');
 const fetch = (...args) => import('node-fetch').then(({default: f}) => f(...args));
-const ytdl = require('@distube/ytdl-core');
 const youtubedl = require('youtube-dl-exec');
 const ffmpegPath = require('ffmpeg-static');
 const fs = require('fs/promises');
@@ -238,13 +237,20 @@ app.post(['/yt-to-mp3', '/api/yt-to-mp3'], async (req, res) => {
   const videoId = extractYouTubeVideoId(url);
   if (!videoId) return res.status(400).json({ error: 'invalid youtube url' });
   try {
-    const info = await ytdl.getInfo(videoId);
-    const selected = ytdl.chooseFormat(info.formats, { filter: 'audioonly', quality: 'highestaudio' });
-    if (!selected || !selected.url) return res.status(502).json({ error: 'no audio stream' });
-    return res.json({ title: info.videoDetails?.title || `YouTube ${videoId}`, audioUrl: selected.url, note: 'ytdl' });
+    const infoRaw = await youtubedl(url, {
+      dumpSingleJson: true,
+      noWarnings: true,
+      noCheckCertificates: true,
+      preferFreeFormats: true,
+      format: 'bestaudio/best',
+    });
+    const info = typeof infoRaw === 'string' ? JSON.parse(infoRaw) : infoRaw;
+    const audioUrl = info?.url || info?.requested_downloads?.[0]?.url;
+    if (!audioUrl) return res.status(502).json({ error: 'no audio stream found' });
+    return res.json({ title: info?.title || `YouTube ${videoId}`, audioUrl, note: 'yt-dlp' });
   } catch (e) {
     console.error('yt-to-mp3 error', e);
-    return res.status(502).json({ error: 'extract failed' });
+    return res.status(502).json({ error: 'extract failed: ' + (e?.message || e) });
   }
 });
 
@@ -265,11 +271,24 @@ async function handleAnalyzeYouTube(req, res) {
   try {
     await fs.mkdir(tmpRoot, { recursive: true });
 
-    const info = await ytdl.getInfo(videoId);
-    const title = info.videoDetails?.title || `YouTube ${videoId}`;
-    const sourceDuration = Number(info.videoDetails?.lengthSeconds) || 0;
-    if (sourceDuration > MAX_ANALYZE_SECONDS) {
-      return res.status(400).json({ error: `video too long (max ${MAX_ANALYZE_SECONDS}s)` });
+    // Use yt-dlp for metadata — ytdl-core is blocked by YouTube on Cloud Function IPs
+    let title = `YouTube ${videoId}`;
+    let sourceDuration = 0;
+    try {
+      const infoRaw = await youtubedl(url, {
+        dumpSingleJson: true,
+        noWarnings: true,
+        noCheckCertificates: true,
+        preferFreeFormats: true,
+      });
+      const infoData = typeof infoRaw === 'string' ? JSON.parse(infoRaw) : infoRaw;
+      title = infoData?.title || title;
+      sourceDuration = Number(infoData?.duration || 0);
+    } catch (infoErr) {
+      console.warn('yt-dlp metadata fetch failed, proceeding without duration check:', infoErr?.message);
+    }
+    if (sourceDuration > 0 && sourceDuration > MAX_ANALYZE_SECONDS) {
+      return res.status(400).json({ error: `video too long (max ${MAX_ANALYZE_SECONDS / 60} minutes)` });
     }
 
     await youtubedl(url, {
@@ -285,11 +304,13 @@ async function handleAnalyzeYouTube(req, res) {
     });
 
     const files = await fs.readdir(tmpRoot);
-    const mp3Name = files.find((name) => name.endsWith('.mp3'));
-    if (!mp3Name) {
-      return res.status(502).json({ error: 'yt-dlp did not produce mp3 output' });
+    const audioName = files.find((name) =>
+      name.endsWith('.mp3') || name.endsWith('.m4a') || name.endsWith('.opus') || name.endsWith('.webm') || name.endsWith('.ogg')
+    );
+    if (!audioName) {
+      return res.status(502).json({ error: 'yt-dlp did not produce audio output. Files: ' + files.join(', ') });
     }
-    const mp3Path = path.join(tmpRoot, mp3Name);
+    const mp3Path = path.join(tmpRoot, audioName);
 
     const ffmpegArgs = [
       '-hide_banner',
