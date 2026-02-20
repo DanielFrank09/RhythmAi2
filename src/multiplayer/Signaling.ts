@@ -77,8 +77,11 @@ export class SignalingClient {
     }
   }
 
-  createRoom() {
-    this._sendWhenReady({ type: 'create' });
+  // Create a room. If `room` is provided, suggest a room code to the server.
+  createRoom(room?: string) {
+    const payload: any = { type: 'create' };
+    if (room) payload.room = room;
+    this._sendWhenReady(payload);
   }
 
   joinRoom(code: string) {
@@ -94,13 +97,14 @@ export class SignalingClient {
   _handlePeerJoined(peerId: string) {
     // If we're the existing client, initiate connection
     // create peer connection and datachannel
-    const pc = new RTCPeerConnection();
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
     const dc = pc.createDataChannel('rhythm');
     this._setupDataChannel(dc, peerId);
     this._setupPeer(pc, peerId);
     pc.createOffer().then((o) => pc.setLocalDescription(o).then(() => {
-      this.sendSignal(peerId, { type: 'offer', sdp: pc.localDescription });
-    }));
+      const sdp = { type: o.type, sdp: o.sdp };
+      this.sendSignal(peerId, { type: 'offer', sdp });
+    })).catch((e) => console.warn('createOffer failed', e));
   }
 
   _handlePeerLeft(id: string) {
@@ -113,13 +117,14 @@ export class SignalingClient {
 
   async _handleSignal(from: string, payload: any) {
     if (payload.type === 'offer') {
-      const pc = new RTCPeerConnection();
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
       this._setupPeer(pc, from);
       pc.ondatachannel = (ev) => this._setupDataChannel(ev.channel, from);
       await pc.setRemoteDescription(payload.sdp);
       const ans = await pc.createAnswer();
       await pc.setLocalDescription(ans);
-      this.sendSignal(from, { type: 'answer', sdp: pc.localDescription });
+      const sdp = { type: ans.type, sdp: ans.sdp };
+      this.sendSignal(from, { type: 'answer', sdp });
     } else if (payload.type === 'answer') {
       const pc = this.peers.get(from);
       if (!pc) return;

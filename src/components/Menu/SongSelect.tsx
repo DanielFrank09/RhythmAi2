@@ -5,6 +5,7 @@ import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuild
 import ShopModal from './ShopModal';
 import { AudioEngine } from '../../audio/AudioEngine';
 import { SignalingClient } from '../../multiplayer/Signaling';
+// BeatmapGenerator removed from this file because YouTube import uses Piped fallback (no server-side generation here)
 // Multiplayer UI: host/join now wired to SignalingClient; logs printed to console
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
@@ -106,7 +107,13 @@ const BUILT_IN_SONGS: SongEntry[] = [
   { id: 'b15', name: 'The Weeknd, Playboi Carti - Timeless', source: 'builtin', path: '/music/The_Weeknd,_Playboi_Carti_-_Timeless_(Audio)_320k.mp3' },
   { id: 'b16', name: 'Yasuha - Flyday Chinatown', source: 'builtin', path: '/music/Yasuha_-_Flyday_Chinatown_320k.mp3' },
   { id: 'b17', name: 'ミカヅキBIGWAVE - Emotional Prism', source: 'builtin', path: '/music/ミカヅキBIGWAVE_-_Emotional_Prism_感情的なプリズム_320k.mp3' },
-  { id: 'b18', name: '稲葉曇『ロストアンブレラ』', source: 'builtin', path: '/music/稲葉曇『ロストアンブレラ』Vo._歌愛ユキ_320k.mp3' },
+  { id: 'b18', name: 'Lost Umbrella 稲葉曇', source: 'builtin', path: '/music/Lost Umbrella 稲葉曇.mp3' },
+  // Newly added songs (display names are concise as requested)
+  { id: 'b19', name: '20min', source: 'builtin', path: '/music/20 Min 0.mp3' },
+  { id: 'b20', name: 'Remember The Rain', source: 'builtin', path: '/music/Remember The Rain.mp3' },
+  { id: 'b21', name: 'Tell Me You Like', source: 'builtin', path: '/music/Tell me you like it (poodeemix).mp3' },
+  { id: 'b22', name: 'The Perfect Pair', source: 'builtin', path: '/music/the perfect pair 0.mp3' },
+  { id: 'b23', name: 'Bay City', source: 'builtin', path: '/music/黄昏のBAY CITY 0.mp3' },
 ];
 
 const YOUTUBE_SONGS: SongEntry[] = [
@@ -137,7 +144,15 @@ const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
 
 /* ── Props ────────────────────────────────────────────────────────────── */
 interface SongSelectProps {
-  onStartGame: (file: File, difficulty: Difficulty, songId: string, songName: string, playbackRate?: number, mods?: { auto?: boolean; speedMod?: number }) => void;
+  onStartGame: (
+    file: File | Blob, 
+    difficulty: Difficulty, 
+    songId: string, 
+    songName: string, 
+    playbackRate?: number, 
+    mods?: { auto?: boolean; speedMod?: number },
+    externalNotes?: import('../../beatmap/BeatmapGenerator').BeatmapNote[]
+  ) => void;
   onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string) => void;
   onEditBuiltMap?: (mapData: BuiltMapData) => void;
   menuLightMode?: boolean;
@@ -195,17 +210,38 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const [personalSongs, setPersonalSongs] = useState<SongEntry[]>([]);
   const [builtMaps, setBuiltMaps] = useState<BuiltMapData[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [lastPlayedMap, setLastPlayedMap] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem('rhythm_last_played');
+      return raw ? JSON.parse(raw) : {};
+    } catch { return {}; }
+  });
+  const [songFilter, setSongFilter] = useState<'alphabetic' | 'lastPlayed' | 'longest' | 'shortest'>('alphabetic');
+  const [songDurations, setSongDurations] = useState<Record<string, number>>({});
+  const [ytQuery, setYtQuery] = useState('');
+  // We avoid in-page API fetches to prevent CORS issues; searches open YouTube in a new tab.
+  
 
   // --- Multiplayer pane component ---
   function MultiplayerPane() {
     const clientRef = useRef<SignalingClient | null>(null);
     const [roomCode, setRoomCode] = useState<string | null>(null);
+    const [isHostMode, setIsHostMode] = useState(false);
     const [logs, setLogs] = useState<string[]>([]);
     const [pin, setPin] = useState('');
+    const [displayName, setDisplayName] = useState<string>(() => {
+      try { return localStorage.getItem('mp_display_name') || ''; } catch { return ''; }
+    });
+    const [toast, setToast] = useState<string | null>(null);
 
     const pushLog = (msg: string) => {
       console.log('[MP LOG]', msg);
       setLogs((s) => [...s, msg].slice(-200));
+    };
+
+    const showToast = (msg: string, ms = 3000) => {
+      setToast(msg);
+      window.setTimeout(() => setToast(null), ms);
     };
 
     const ensureClient = () => {
@@ -220,6 +256,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           const room = payload?.room ?? c.room ?? null;
           setRoomCode(room);
           pushLog(`Room: ${room}`);
+          // If we created the room, enter host lobby UI
+          if (type === 'created') {
+            setIsHostMode(true);
+          }
         }
         if (type === 'error') {
           console.error('[SIGNAL ERROR]', payload);
@@ -230,11 +270,33 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       return c;
     };
 
+    const generateRoomCode = (len = 6) => {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let out = '';
+      for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    };
+
     const handleHost = () => {
       try {
+        // Generate a shareable room code immediately and show the lobby.
+        const code = generateRoomCode();
+        setIsHostMode(true);
+        setRoomCode(code);
+        pushLog(`Entering host lobby (room: ${code})`);
+
         const c = ensureClient();
-        c.createRoom();
-        pushLog('Requested room creation');
+        try { localStorage.setItem('mp_display_name', displayName); } catch {}
+        try {
+          // Ask the signaling server to create a room with our desired code.
+          c.createRoom(code);
+          // Announce our display name to peers via signaling (best-effort)
+          try { c.broadcastData({ cmd: 'meta', displayName: displayName || 'Host' }); } catch {}
+          pushLog(`Requested room creation for ${code}`);
+        } catch (err) {
+          console.error('createRoom failed', err);
+          pushLog(`createRoom failed: ${(err as Error).message}`);
+        }
       } catch (e) {
         console.error('Host error', e);
         pushLog(`Host error: ${(e as Error).message}`);
@@ -271,36 +333,170 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       }
     };
 
+    const handleStart = () => {
+      try {
+        if (!chosenFile) {
+          pushLog('Start failed: no song selected');
+          return;
+        }
+
+        const songName = chosenFile.name;
+        const songId = `host-local-${Date.now()}`;
+
+        // Build mods payload with only speedMod (no auto)
+        const mods = { speedMod: mpSpeedMod };
+
+        // If signaling is connected, broadcast the start command to peers.
+        const c = clientRef.current;
+        const wsOpen = !!(c && (c as any).ws && (c as any).ws.readyState === WebSocket.OPEN);
+        if (wsOpen) {
+          try {
+            c.broadcastData({ cmd: 'start', ts: Date.now(), song: songName, songId, difficulty: mpDifficulty ?? 'medium', mods, hostName: displayName || 'Host' });
+              pushLog('Broadcasted start to peers');
+          } catch (err) {
+            console.error('Broadcast failed', err);
+            pushLog(`Broadcast failed: ${(err as Error).message}`);
+          }
+        } else {
+            pushLog('Signaling not connected; starting local offline game only');
+        }
+
+        // Always start the local game for the host with chosen difficulty and speed mod.
+        try {
+          onStartGame(chosenFile, (mpDifficulty ?? 'medium') as Difficulty, songId, songName, undefined, { speedMod: mpSpeedMod });
+          pushLog('Local host game started');
+          showToast(`Started ${mpDifficulty ?? 'medium'} @ ${mpSpeedMod}x`);
+        } catch (err) {
+          console.error('Local start failed', err);
+          pushLog(`Local start failed: ${(err as Error).message}`);
+        }
+      } catch (e) {
+        console.error('Start error', e);
+        pushLog(`Start error: ${(e as Error).message}`);
+      }
+    };
+
+    const [chosenFile, setChosenFile] = useState<File | null>(null);
+    const [mpDifficulty, setMpDifficulty] = useState<Difficulty | null>('medium');
+    const [mpSpeedMod, setMpSpeedMod] = useState<number>(1);
+    const fileRef = useRef<HTMLInputElement | null>(null);
+    const handleChooseFile = () => {
+      if (!fileRef.current) return;
+      fileRef.current.click();
+    };
+    const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const f = e.target.files?.[0] ?? null;
+      if (f) {
+        setChosenFile(f);
+        pushLog(`Chosen file: ${f.name}`);
+      }
+    };
+
+    if (isHostMode) {
+      // Host lobby view (matches provided mockup) with requested styling
+      const font = { fontFamily: 'Comic Sans MS, Comic Sans, cursive' };
+      return (
+        <div style={{ display: 'flex', gap: 40, alignItems: 'flex-start', width: '100%', justifyContent: 'space-between', ...font }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <button style={{ background: '#ffffff', color: '#000000', padding: '20px 48px', fontSize: 20, borderRadius: 12 }}>{displayName || 'Player 1'}</button>
+            <button style={{ background: '#ffffff', color: '#000000', padding: '20px 48px', fontSize: 20, borderRadius: 12 }}>Player 2</button>
+            <button style={{ background: '#ffffff', color: '#000000', padding: '20px 48px', fontSize: 20, borderRadius: 12 }}>Player 3</button>
+            <button style={{ background: '#ffffff', color: '#000000', padding: '20px 48px', fontSize: 20, borderRadius: 12 }}>Player 4</button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 24 }}>
+            <input ref={fileRef} type="file" accept="audio/*" onChange={onFileChange} style={{ display: 'none' }} />
+            <button onClick={handleChooseFile} style={{ background: '#dbeffc', color: '#000000', padding: '28px 54px', fontSize: 28, borderRadius: 12 }}>Choose song/mp3</button>
+            {chosenFile && <div style={{ color: '#000000' }}>{chosenFile.name}</div>}
+
+            {/* Difficulty picker shown after song selection */}
+                {chosenFile && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+                <div style={{ fontSize: 16, color: '#fff', marginTop: 6 }}>Select difficulty</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {['easy', 'medium', 'hard', 'extreme', 'deadly'].map((d) => (
+                    <button
+                      key={d}
+                      onClick={() => setMpDifficulty(d as Difficulty)}
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        background: mpDifficulty === d ? '#000' : '#fff',
+                        color: mpDifficulty === d ? '#fff' : '#000',
+                        fontFamily: 'Comic Sans MS, Comic Sans, cursive'
+                      }}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ color: '#000' }}>Speed:</div>
+                  <select value={mpSpeedMod} onChange={(e) => setMpSpeedMod(Number(e.target.value))} style={{ fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}>
+                    <option value={0.5}>0.5x</option>
+                    <option value={0.75}>0.75x</option>
+                    <option value={1}>1x</option>
+                    <option value={1.25}>1.25x</option>
+                    <option value={1.5}>1.5x</option>
+                    <option value={2}>2x</option>
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <div style={{ background: '#ffffff', padding: '12px 24px', fontSize: 20, color: '#000000', borderRadius: 8 }}>{roomCode ?? 'Game code'}</div>
+              <button
+                onClick={() => {
+                  if (roomCode) {
+                    try { navigator.clipboard.writeText(roomCode); showToast('Room code copied'); pushLog('Room code copied to clipboard'); } catch (e) { pushLog('Copy failed'); }
+                  }
+                }}
+                style={{ padding: '8px 12px', borderRadius: 8 }}
+              >
+                Copy
+              </button>
+            </div>
+              <button onClick={handleStart} style={{ background: '#000000', color: '#ffffff', padding: '18px 36px', fontSize: 22, borderRadius: 999 }}>start</button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
-        <button
-          onClick={handleHost}
-          className="btn"
-          style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 4 }}
-        >
-          Host
-        </button>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+          <input
+            placeholder="Display name"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            style={{ width: 360, height: 40, fontSize: 16, textAlign: 'center', borderRadius: 8, border: '1px solid #0b1220', padding: '6px 10px', fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
+          />
+          <div style={{ fontSize: 13, color: '#e6f0fb', opacity: 0.9 }}>{displayName ? `Name: ${displayName}` : 'Set display name to show above Host'}</div>
+          <button
+            onClick={handleHost}
+            className="btn"
+            style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 12, fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
+          >
+            Host
+          </button>
+        </div>
 
         <input
           placeholder="Enter PIN"
           value={pin}
           onChange={(e) => setPin(e.target.value)}
-          style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 2, border: '1px solid #0b1220', background: '#ffffff', color: '#071124' }}
+          style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 12, border: '1px solid #0b1220', background: '#ffffff', color: '#071124', fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
         />
 
         <div style={{ display: 'flex', gap: 8 }}>
           <button
-            className="builder-close-btn"
-            onClick={() => setActiveTab('builtin')}
-            style={{ marginTop: -8 }}
-          >
-            Close
-          </button>
-
-          <button
             onClick={handleJoin}
             className="btn"
-            style={{ background: '#dbeffc', color: '#071124', padding: '18px 36px', fontSize: 18, borderRadius: 4 }}
+            style={{ background: '#dbeffc', color: '#071124', padding: '18px 36px', fontSize: 18, borderRadius: 12, fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
           >
             Join
           </button>
@@ -308,13 +504,13 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           <button
             onClick={handleLeave}
             className="btn"
-            style={{ background: '#f8d7da', color: '#210712', padding: '12px 18px', fontSize: 14, borderRadius: 4 }}
+            style={{ background: '#f8d7da', color: '#210712', padding: '12px 18px', fontSize: 14, borderRadius: 12, fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
           >
             Disconnect
           </button>
         </div>
 
-        <div style={{ width: 560, maxHeight: 200, overflow: 'auto', background: '#071124', color: '#e6f0fb', padding: 8, borderRadius: 6 }}>
+        <div style={{ width: 560, maxHeight: 200, overflow: 'auto', background: '#071124', color: '#e6f0fb', padding: 12, borderRadius: 12, fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>Multiplayer Log</div>
           {roomCode && <div><strong>Room:</strong> {roomCode}</div>}
           <div>
@@ -323,9 +519,128 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             ))}
           </div>
         </div>
+        {toast && (
+          <div style={{ position: 'fixed', bottom: 20, right: 20, background: '#111827', color: '#fff', padding: '10px 14px', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,0.4)' }}>
+            {toast}
+          </div>
+        )}
       </div>
     );
   }
+
+  // YouTube search & import helpers
+  const searchYouTube = async () => {
+    // Avoid CORS issues by opening a YouTube search page in a new tab rather than calling public APIs.
+    if (!ytQuery.trim()) return;
+    const q = encodeURIComponent(ytQuery.trim());
+    // Prefer opening YouTube search to avoid third-party CORS errors from Piped instances.
+    try {
+      const ytUrl = `https://www.youtube.com/results?search_query=${q}`;
+      window.open(ytUrl, '_blank');
+    } catch (e) {
+      console.error('Failed to open search page', e);
+      alert('Unable to open search in a new tab. Please open YouTube and search manually.');
+    }
+  };
+
+  // Analyze a YouTube URL by asking the server to generate a heuristic beatmap.
+  const [analyzeUrl, setAnalyzeUrl] = useState('');
+  const [analyzeLoading, setAnalyzeLoading] = useState(false);
+  const [analyzeResult, setAnalyzeResult] = useState<any | null>(null);
+
+  const analyzeYouTube = async () => {
+    if (!analyzeUrl.trim()) return;
+    setAnalyzeLoading(true);
+    setAnalyzeResult(null);
+    try {
+      const endpoint = (import.meta as any).env.DEV
+        ? 'http://localhost:5001/rhythm-ai-a12e3/us-central1/app/analyze-youtube'
+        : '/api/analyze-youtube';
+      const resp = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: analyzeUrl.trim() }) });
+      if (!resp.ok) {
+        // If server endpoint not found (404) or errored, fall back to client-side heuristic generator
+        console.warn('analyze endpoint failed, falling back to client-side heuristic', resp.status);
+        const txt = await resp.text().catch(() => '');
+        console.debug('analyze server response body:', txt);
+        const fallback = generateHeuristicBeatmapFromUrl(analyzeUrl.trim());
+        setAnalyzeResult({ ...fallback, _fallback: true, _serverStatus: resp.status, _serverBody: txt });
+      } else {
+        const json = await resp.json();
+        setAnalyzeResult(json);
+      }
+    } catch (e) {
+      console.error('Analyze failed', e);
+      // If network error, also fall back to local heuristic
+      console.warn('Analyze request errored, using client-side fallback');
+      const fallback = generateHeuristicBeatmapFromUrl(analyzeUrl.trim());
+      setAnalyzeResult({ ...fallback, _fallback: true, _error: String(e) });
+    } finally {
+      setAnalyzeLoading(false);
+    }
+  };
+
+  const [playLoading, setPlayLoading] = useState(false);
+
+  const handlePlayYouTube = async () => {
+    if (!analyzeResult || !analyzeUrl.trim()) return;
+    setPlayLoading(true);
+    try {
+      const streamEndpoint = (import.meta as any).env.DEV
+        ? `http://localhost:5001/rhythm-ai-a12e3/us-central1/app/stream-youtube?url=${encodeURIComponent(analyzeUrl.trim())}`
+        : `/api/stream-youtube?url=${encodeURIComponent(analyzeUrl.trim())}`;
+      
+      const resp = await fetch(streamEndpoint);
+      if (!resp.ok) throw new Error('Failed to fetch audio stream');
+      const blob = await resp.blob();
+      
+      // Convert timeMs to time (seconds) if needed by engine
+      const mappedNotes = (analyzeResult.notes || []).map((n: any) => ({
+        time: (n.timeMs || 0) / 1000,
+        lane: (n.lane || 0)
+      }));
+
+      onStartGame(
+        blob,
+        selectedDifficulty ?? 'medium',
+        `yt-${analyzeResult.videoId}`,
+        analyzeResult.title || 'YouTube Song',
+        1,
+        { auto: autoModEnabled },
+        mappedNotes
+      );
+    } catch (e) {
+      console.error('Play failed', e);
+      alert('Failed to play YouTube audio. Try again or check the URL.');
+    } finally {
+      setPlayLoading(false);
+    }
+  };
+
+  function generateHeuristicBeatmapFromUrl(url: string) {
+    // Extract a video id if present to use as a pseudo-seed
+    let vid = 'unknown';
+    try {
+      const m = url.match(/[?&]v=([a-zA-Z0-9_-]{6,})/) || url.match(/youtu\.be\/([a-zA-Z0-9_-]{6,})/);
+      if (m && m[1]) vid = m[1];
+    } catch {}
+
+    const durationSeconds = 180; // reasonable default
+    const bpm = 120;
+    const beatMs = 60000 / bpm;
+    const notes = [] as any[];
+    let t = 0;
+    let i = 0;
+    const lanes = 4;
+    while (t < durationSeconds * 1000) {
+      notes.push({ timeMs: Math.round(t), lane: (i % lanes) + 1 });
+      i++;
+      t += beatMs; // one note per beat
+    }
+
+    return { videoId: vid, title: `Heuristic (${vid})`, durationSeconds, bpm, notes };
+  }
+
+  
 
   // Demo playback
   const demoAudioEngineRef = useRef<AudioEngine | null>(null);
@@ -369,6 +684,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     );
   }, [personalSongs]);
 
+  
+
   /* Derived */
   const builtSongEntries = useMemo<SongEntry[]>(() =>
     builtMaps.map((m) => ({
@@ -398,6 +715,59 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     if (activeTab === 'youtube') return YOUTUBE_SONGS;
     return YT_MP3_SONGS;
   }, [activeTab, personalSongs, builtSongEntries]);
+
+  // Background load durations for songs that have a path or file but no known duration yet
+  useEffect(() => {
+    let active = true;
+    const toLoad = songs.filter((s) => !songDurations[s.id] && (s.path || s.file));
+    toLoad.forEach((song) => {
+      try {
+        if (song.file) {
+          const url = URL.createObjectURL(song.file);
+          const a = new Audio();
+          a.preload = 'metadata';
+          a.src = url;
+          const onLoaded = () => {
+            if (!active) return;
+            setSongDurations((prev) => ({ ...prev, [song.id]: Math.round(a.duration) }));
+            a.removeEventListener('loadedmetadata', onLoaded);
+            URL.revokeObjectURL(url);
+          };
+          a.addEventListener('loadedmetadata', onLoaded);
+        } else if (song.path) {
+          const a = new Audio();
+          a.preload = 'metadata';
+          a.src = song.path;
+          const onLoaded = () => {
+            if (!active) return;
+            setSongDurations((prev) => ({ ...prev, [song.id]: Math.round(a.duration) }));
+            a.removeEventListener('loadedmetadata', onLoaded);
+          };
+          a.addEventListener('loadedmetadata', onLoaded);
+        }
+      } catch (err) {
+        console.debug('Failed to prefetch duration for', song.id, err);
+      }
+    });
+
+    return () => { active = false; };
+  }, [songs, songDurations]);
+
+  const sortedSongs = useMemo(() => {
+    const list = [...songs];
+    if (songFilter === 'alphabetic') {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (songFilter === 'lastPlayed') {
+      list.sort((a, b) => (lastPlayedMap[b.id] || 0) - (lastPlayedMap[a.id] || 0));
+    } else if (songFilter === 'longest') {
+      list.sort((a, b) => (songDurations[b.id] || 0) - (songDurations[a.id] || 0));
+    } else if (songFilter === 'shortest') {
+      list.sort((a, b) => (songDurations[a.id] || 0) - (songDurations[b.id] || 0));
+    }
+    return list;
+  }, [songs, songFilter, lastPlayedMap, songDurations]);
+
+  
 
   const selectedSong = useMemo(() => songs.find((s) => s.id === selectedSongId) ?? null, [songs, selectedSongId]);
   const selectedSongRecord = useMemo(
@@ -451,6 +821,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
       // Seek to a good demo position (random between 20% and 80% of song duration)
       const duration = demoEngine.getDuration();
+      // Store duration (rounded seconds) for UI sorting/display
+      try { setSongDurations((prev) => ({ ...prev, [song.id]: Math.round(duration) })); } catch {}
       const minPosition = duration * 0.2;
       const maxPosition = duration * 0.8;
       const demoStart = minPosition + Math.random() * (maxPosition - minPosition);
@@ -484,7 +856,13 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     setSelectedDifficulty(null);
     // Play demo
     playDemo(song);
-  }, [playDemo]);
+    try {
+      const next = { ...(lastPlayedMap || {}) };
+      next[song.id] = Date.now();
+      setLastPlayedMap(next);
+      localStorage.setItem('rhythm_last_played', JSON.stringify(next));
+    } catch {}
+  }, [playDemo, lastPlayedMap]);
 
   const addPersonalFiles = useCallback((files: File[]) => {
     const mediaFiles = files.filter((file) => file.type.startsWith('audio/') || file.type.startsWith('video/'));
@@ -732,11 +1110,62 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
         {/* ── LEFT: Song list ── */}
         <section className="flex-1" style={{ overflow: 'visible' }}>
-          <h2 className="mb-5 text-lg font-semibold text-white">Songs</h2>
+          <div className="mb-5 flex items-center gap-4">
+            <h2 className="text-lg font-semibold text-white">Songs</h2>
+            <select
+              value={songFilter}
+              onChange={(e) => setSongFilter(e.target.value as any)}
+              className="rounded-md px-2 py-1 text-sm bg-game-panel/40 text-white"
+              aria-label="Sort songs"
+            >
+              <option value="alphabetic">Alphabetic</option>
+              <option value="lastPlayed">Last Played</option>
+              <option value="longest">Longest</option>
+              <option value="shortest">Shortest</option>
+            </select>
+          </div>
 
           {activeTab === 'youtube' ? (
-            <div className="flex items-center justify-center h-full min-h-[400px]">
-              <p className="text-xl text-yellow-400 font-bold">Under Construction ⚠️</p>
+            <div className="flex flex-col items-center justify-start gap-6 w-full">
+              <div className="flex gap-2">
+                <input value={ytQuery} onChange={(e) => setYtQuery(e.target.value)} placeholder="Search YouTube for songs..." className="rounded-md px-3 py-2 w-96 bg-game-panel/40 text-white" />
+                <button onClick={() => searchYouTube()} className="rounded-md bg-sky-500 px-3 py-2">Search</button>
+              </div>
+
+              <div style={{ width: '100%', maxWidth: 760 }}>
+                <div className="text-sm text-gray-300">Search will open results on YouTube in a new tab (no in-page search due to CORS).</div>
+                <div className="mt-4 p-4 rounded-md bg-game-panel/30">
+                  <div className="mb-2 text-sm text-gray-300">Or paste a YouTube link to auto-generate a beatmap (heuristic demo).</div>
+                  <div className="flex gap-2">
+                    <input value={analyzeUrl} onChange={(e) => setAnalyzeUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." className="rounded-md px-3 py-2 w-96 bg-game-panel/40 text-white" />
+                    <button onClick={() => analyzeYouTube()} disabled={analyzeLoading} className="rounded-md bg-emerald-500 px-3 py-2 text-black">{analyzeLoading ? 'Analyzing…' : 'Analyze'}</button>
+                  </div>
+                  {analyzeResult && (
+                    <div className="mt-3 text-sm text-gray-200">
+                      <div><strong>Title:</strong> {analyzeResult.title}</div>
+                      <div><strong>Duration:</strong> {Math.floor(analyzeResult.durationSeconds/60)}:{String(analyzeResult.durationSeconds%60).padStart(2,'0')}</div>
+                      <div><strong>Estimated BPM:</strong> {analyzeResult.bpm}</div>
+                      <div className="mt-2">Generated notes: {Array.isArray(analyzeResult.notes) ? analyzeResult.notes.length : 0}</div>
+                      
+                      <div className="flex gap-2 mt-4">
+                        <button 
+                          onClick={() => handlePlayYouTube()} 
+                          disabled={playLoading}
+                          className="flex-1 rounded-md bg-sky-500 px-4 py-2 font-bold text-white hover:bg-sky-400 disabled:opacity-50"
+                        >
+                          {playLoading ? 'Loading Audio...' : '▶ Play Song'}
+                        </button>
+                        <a className="rounded-md bg-game-panel/50 px-3 py-2 text-sm text-blue-300 underline" href={URL.createObjectURL(new Blob([JSON.stringify(analyzeResult, null, 2)], { type: 'application/json' }))} download={`beatmap-${analyzeResult.videoId}.json`}>JSON</a>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <ul className="mt-4 space-y-3">
+                  {/* Placeholder: results are available via Piped search page */}
+                </ul>
+              </div>
+
+              {/* Server-side generation removed: user will open Piped page to download audio and import manually */}
             </div>
           ) : activeTab === 'multiplayer' ? (
             <div className="flex items-center justify-center h-full min-h-[400px]">
@@ -754,110 +1183,54 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             </div>
           ) : (
             <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-8" style={{ maxHeight: '70vh' }}>
-              {songs.length === 0 && (
+              {sortedSongs.length === 0 ? (
                 <p className="text-sm text-gray-500">No songs in this tab yet.</p>
-              )}
-
-              {songs.map((song) => {
-                const isSelected = song.id === selectedSongId;
-                const record = bestRecords[song.id];
-                const hardestCleared = getHardestClearedDifficulty(record?.byDifficulty);
-                const isPersonal = song.source === 'personal';
-                const isBuilt = builtSongIds?.has(song.id) ?? false;
-                const builtMap = builtMapLookup.get(song.id);
-                const isDemoPlaying = demoPlayingSongId === song.id;
-
-                return (
+              ) : (
+                sortedSongs.map((song) => (
                   <div key={song.id} className="relative max-w-[320px] w-full">
                     <button
                       onClick={() => handleSongSelect(song)}
-                      className={`
-                        song-card ${isSelected ? 'song-card--selected' : ''}
-                        group relative rounded-xl border-2 bg-white px-5 py-5
-                        text-left text-black shadow-sm
-                        w-full
-                        hover:shadow-lg hover:z-10
-                        focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-game-bg
-                        ${isSelected
-                          ? 'border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
-                          : 'border-black/80 hover:border-black'}
-                        ${isDemoPlaying ? 'ring-2 ring-green-400 ring-offset-2 ring-offset-game-bg' : ''}
-                      `}
-                      style={{
-                        minHeight: '80px'
-                      }}
-                      aria-pressed={isSelected}
+                      className={`song-card ${song.id === selectedSongId ? 'song-card--selected' : ''} group relative rounded-xl border-2 bg-white px-5 py-5 text-left text-black shadow-sm w-full hover:shadow-lg hover:z-10`}
+                      style={{ minHeight: '80px', background: song.id === 'b22' ? '#000' : undefined, color: song.id === 'b22' ? '#fff' : undefined }}
+                      aria-pressed={song.id === selectedSongId}
                     >
-                      <span className="block text-base font-black leading-tight pr-20" style={{ fontFamily: 'Comic Sans MS, Chalkboard SE, Comic Neue, cursive' }}>{song.name}</span>
+                      <span className="block text-base font-black leading-tight pr-20" style={{ fontFamily: 'Comic Sans MS, Chalkboard SE, Comic Neue, cursive', color: 'inherit' }}>{song.name}</span>
                       <div className="mt-2 flex items-center gap-2 flex-wrap">
-                        {isBuilt && <span className="built-badge">Built</span>}
-                        {isDemoPlaying && <span className="demo-badge">▶️ DEMO</span>}
-                        {hardestCleared && (
-                          <span
-                            className={`inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${HARDEST_DIFFICULTY_STYLES[hardestCleared]}`}
-                          >
-                            Hardest: {hardestCleared}
-                          </span>
-                        )}
+                        {(builtSongIds?.has(song.id)) && <span className="built-badge">Built</span>}
+                        {demoPlayingSongId === song.id && <span className="demo-badge">▶️ DEMO</span>}
+                        {(() => {
+                          const record = bestRecords[song.id];
+                          const hardest = getHardestClearedDifficulty(record?.byDifficulty);
+                          return hardest ? (
+                            <span className={`inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${HARDEST_DIFFICULTY_STYLES[hardest]}`}>Hardest: {hardest}</span>
+                          ) : null;
+                        })()}
                       </div>
+
+                      {/* duration display bottom-right */}
+                      {typeof songDurations[song.id] === 'number' && (
+                        <div className="absolute right-4 bottom-3 text-sm text-gray-600">
+                          {Math.floor(songDurations[song.id] / 60)}:{String(songDurations[song.id] % 60).padStart(2, '0')}
+                        </div>
+                      )}
                     </button>
 
-                    {isPersonal && (
+                    {song.source === 'personal' && (
                       <div className="absolute right-2 top-2 z-20 flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleRenamePersonalSong(song.id);
-                          }}
-                          className="rounded-md border border-gray-500 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-white transition hover:border-white"
-                          aria-label={`Rename ${song.name}`}
-                        >
-                          Rename
-                        </button>
-                        {isBuilt && builtMap && onEditBuiltMap && (
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              onEditBuiltMap(builtMap);
-                            }}
-                            className="rounded-md border border-blue-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-blue-200 transition hover:border-blue-400 hover:text-blue-100"
-                            aria-label={`Edit ${song.name}`}
-                          >
-                            Edit
-                          </button>
+                        <button type="button" onClick={(e)=>{e.stopPropagation(); handleRenamePersonalSong(song.id);}} className="rounded-md border border-gray-500 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-white transition hover:border-white">Rename</button>
+                        {(builtSongIds?.has(song.id) && builtMapLookup.get(song.id) && onEditBuiltMap) && (
+                          <button type="button" onClick={(e)=>{e.stopPropagation(); onEditBuiltMap(builtMapLookup.get(song.id)!);}} className="rounded-md border border-blue-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-blue-200 transition hover:border-blue-400 hover:text-blue-100">Edit</button>
                         )}
-                        {isBuilt && builtMap ? (
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              handleDeleteBuiltMap(song.id);
-                            }}
-                            className="rounded-md border border-red-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-red-300 transition hover:border-red-400 hover:text-red-200"
-                            aria-label={`Delete ${song.name}`}
-                          >
-                            Delete
-                          </button>
+                        {(builtSongIds?.has(song.id) && builtMapLookup.get(song.id)) ? (
+                          <button type="button" onClick={(e)=>{e.stopPropagation(); handleDeleteBuiltMap(song.id);}} className="rounded-md border border-red-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-red-300 transition hover:border-red-400 hover:text-red-200">Delete</button>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              handleRemovePersonalSong(song.id);
-                            }}
-                            className="rounded-md border border-red-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-red-300 transition hover:border-red-400 hover:text-red-200"
-                            aria-label={`Remove ${song.name}`}
-                          >
-                            Remove
-                          </button>
+                          <button type="button" onClick={(e)=>{e.stopPropagation(); handleRemovePersonalSong(song.id);}} className="rounded-md border border-red-500/70 bg-black/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-red-300 transition hover:border-red-400 hover:text-red-200">Remove</button>
                         )}
                       </div>
                     )}
                   </div>
-                );
-              })}
+                ))
+              )}
             </div>
           )}
         </section>

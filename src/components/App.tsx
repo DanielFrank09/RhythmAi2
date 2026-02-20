@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { AudioEngine } from '../audio/AudioEngine';
 import { AudioEngineEvent } from '../audio/types';
-import { BeatmapGenerator, type Difficulty, type GeneratedBeatmap } from '../beatmap/BeatmapGenerator';
+import { BeatmapGenerator, type Difficulty, type GeneratedBeatmap, type BeatmapNote } from '../beatmap/BeatmapGenerator';
 import { GameEngine, GameEvent, GameState, TargetFPS, type ScoreState, HitJudgment } from '../engine/GameEngine';
 import { getRank } from '../engine/RankSystem';
 import { SongSelect } from './Menu/SongSelect';
@@ -9,7 +9,6 @@ import { Settings } from './Menu/Settings';
 import { GameUI } from './Game/GameUI';
 import { GameOver } from './Game/GameOver';
 import { MapBuilder, loadBuilderMaps, type BuiltMapData } from './Menu/MapBuilder';
-import type { BeatmapNote } from '../beatmap/BeatmapGenerator';
 import '../styles/global.css';
 import '../styles/components.css';
 
@@ -564,7 +563,15 @@ export function App() {
   }, []);
 
   // ── Start Game ─────────────────────────────────────────────────────────
-  const handleStartGame = useCallback(async (file: File, difficulty: Difficulty, songId: string, songName: string, playbackRate = 1, mods?: { auto?: boolean; speedMod?: number }) => {
+  const handleStartGame = useCallback(async (
+    file: File | Blob, 
+    difficulty: Difficulty, 
+    songId: string, 
+    songName: string, 
+    playbackRate = 1, 
+    mods?: { auto?: boolean; speedMod?: number },
+    externalNotes?: BeatmapNote[]
+  ) => {
     try {
       setIsLoadingBeatmap(true);
       setBeatmapProgress(0);
@@ -630,21 +637,34 @@ export function App() {
 
       // Load audio file (AudioEngine will attempt to decode audio from the file;
       // many MP4s with embedded audio are decodable by the browser.)
-      await audioEngine.load(file);
-      setBeatmapProgress(5);
+      await audioEngine.load(file instanceof Blob && !(file instanceof File) ? new File([file], 'audio.mp3', { type: file.type }) : file);
+      setBeatmapProgress(15);
 
       const audioBuffer = audioEngine.getAudioBuffer();
       if (!audioBuffer) throw new Error('Failed to load audio buffer');
 
-      // Generate beatmap
-      const generator = new BeatmapGenerator({ laneCount: 4 });
-      const beatmap = generator.generate(audioBuffer, difficulty, (p) => {
-        setBeatmapProgress(p);
-      });
+      // Generate beatmap or use external notes
+      let beatmap: GeneratedBeatmap;
+      if (externalNotes && externalNotes.length > 0) {
+        beatmap = {
+          notes: externalNotes,
+          bpm: 120, // fallback or passed in
+          duration: audioBuffer.duration,
+          difficulty,
+          laneCount: 4
+        };
+        setBeatmapProgress(100);
+      } else {
+        const generator = new BeatmapGenerator({ laneCount: 4 });
+        beatmap = generator.generate(audioBuffer, difficulty, (p) => {
+          setBeatmapProgress(p);
+        });
+      }
 
       // Store for restart
-      currentSongRef.current = { file, difficulty, beatmap, songId, songName };
+      currentSongRef.current = { file: file instanceof File ? file : new File([file], songName, { type: file.type }), difficulty, beatmap, songId, songName };
       currentModsRef.current = mods ?? null;
+      if (externalNotes) (currentSongRef.current as any).externalNotes = externalNotes;
 
       // Dispose old game engine if any
       gameEngineRef.current?.dispose();
@@ -661,7 +681,27 @@ export function App() {
       try {
         const base = gameEngine.getConfig().scrollSpeed ?? 800;
         const mult = SCROLL_MULTIPLIER_BY_DIFFICULTY[difficulty] ?? 1;
-        gameEngine.setScrollSpeed(Math.round(base * mult));
+        // If beatmap exposes BPM, scale scroll speed so notes fall faster for higher BPMs.
+        const bpm = (beatmap as any).bpm ?? null;
+        let bpmMult = 1;
+        if (bpm && typeof bpm === 'number' && bpm > 0) {
+          bpmMult = Math.max(0.5, Math.min(2.5, bpm / 120));
+        } else {
+          // Estimate BPM from note timings if possible
+          try {
+            const times = (beatmap.notes || []).map((n: any) => n.time).sort((a: number, b: number) => a - b);
+            const diffs: number[] = [];
+            for (let i = 1; i < Math.min(times.length, 200); i++) diffs.push(times[i] - times[i - 1]);
+            if (diffs.length >= 4) {
+              const median = diffs.sort((a, b) => a - b)[Math.floor(diffs.length / 2)];
+              if (median > 0) {
+                const estBpm = Math.round(60 / median);
+                bpmMult = Math.max(0.5, Math.min(2.5, estBpm / 120));
+              }
+            }
+          } catch {}
+        }
+        gameEngine.setScrollSpeed(Math.round(base * mult * bpmMult));
       } catch (e) {
         // Safe fallback: ignore if engine doesn't expose config
       }
@@ -783,8 +823,31 @@ export function App() {
 
       // Inform engine of difficulty and load beatmap
       try { gameEngine.setDifficulty(current.difficulty); } catch {}
-      // Load beatmap
+      // Load beatmap and adjust scroll speed by BPM if available
       gameEngine.loadBeatmap(current.beatmap.notes);
+      try {
+        const base = gameEngine.getConfig().scrollSpeed ?? 800;
+        const mult = SCROLL_MULTIPLIER_BY_DIFFICULTY[current.difficulty] ?? 1;
+        const bpm = (current.beatmap as any).bpm ?? null;
+        let bpmMult = 1;
+        if (bpm && typeof bpm === 'number' && bpm > 0) {
+          bpmMult = Math.max(0.5, Math.min(2.5, bpm / 120));
+        } else {
+          try {
+            const times = (current.beatmap.notes || []).map((n: any) => n.time).sort((a: number, b: number) => a - b);
+            const diffs: number[] = [];
+            for (let i = 1; i < Math.min(times.length, 200); i++) diffs.push(times[i] - times[i - 1]);
+            if (diffs.length >= 4) {
+              const median = diffs.sort((a, b) => a - b)[Math.floor(diffs.length / 2)];
+              if (median > 0) {
+                const estBpm = Math.round(60 / median);
+                bpmMult = Math.max(0.5, Math.min(2.5, estBpm / 120));
+              }
+            }
+          } catch {}
+        }
+        gameEngine.setScrollSpeed(Math.round(base * mult * bpmMult));
+      } catch {}
       // Provide adaptive speed map if present and set HUD initial multiplier
       if ((current.beatmap as any).speedMap) {
         try {
