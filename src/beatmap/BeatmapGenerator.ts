@@ -133,31 +133,31 @@ const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
     strengthSensitivity: 0.35,
   },
   extreme: {
-    sensitivity: 0.75,
-    minLaneGap: 0.15,
-    minGlobalGap: 0.1,
-    maxChordSize: 3,
-    densityFactor: 0.85,
+    // Nerfed: wider gaps, lower density, smaller chords for playable challenge
+    sensitivity: 0.70,
+    minLaneGap: 0.20,
+    minGlobalGap: 0.14,
+    maxChordSize: 2,
+    densityFactor: 0.78,
     activeLanes: 4,
-    strengthFloor: 0.12,
+    strengthFloor: 0.14,
     holdFraction: 0.8,
     minSustainDuration: 0.3,
-    strengthSensitivity: 0.40,
+    strengthSensitivity: 0.25,
   },
   deadly: {
-    // Slightly softened from prior settings to make Deadly demanding but
-    // not outright impossible. Reduce density and widen lane gaps a bit.
-    sensitivity: 0.82,
-    minLaneGap: 0.12,
-    minGlobalGap: 0.08,
-    maxChordSize: 4,
-    densityFactor: 0.90,
+    // Nerfed: still hardest but now playable. Wider gaps, fewer chords,
+    // lower density so it's demanding without being impossible.
+    sensitivity: 0.78,
+    minLaneGap: 0.16,
+    minGlobalGap: 0.11,
+    maxChordSize: 3,
+    densityFactor: 0.82,
     activeLanes: 4,
-    strengthFloor: 0.08,
+    strengthFloor: 0.10,
     holdFraction: 0.88,
     minSustainDuration: 0.22,
-    // Nerfed: reduced from 0.95 so adaptive speed doesn't spike as extremely.
-    strengthSensitivity: 0.50,
+    strengthSensitivity: 0.30,
   },
 };
 
@@ -426,39 +426,42 @@ export class BeatmapGenerator {
     onProgress?.(100); // Complete!
 
     // Compute adaptive speed map based on local onset density, loudness, and BPM.
-    // Uses sliding windows and maps density / BPM changes to a multiplier in
-    // [0.8, 1.30]. Loudness influence is intentionally nerfed so loud sections
-    // don't cause extreme speed spikes.
+    // Calm baseline (~0.85) that responds dynamically to energy — quiet sections
+    // genuinely slow down (as low as 0.60) while energetic sections ramp up to
+    // 1.30x max. Creates an addictive push/pull rhythm feel.
     const speedMap: Array<{ time: number; multiplier: number }> = [];
     try {
-      const win = 4.0; // 4s analysis window
-      const step = 1.0; // slide every 1s
+      const win = 5.0; // 5s analysis window for smoother transitions
+      const step = 0.8; // slide every 0.8s for finer resolution
       const avgDensity = detection.beats.length / Math.max(1, detection.duration);
       // Global average strength to compare against local windows
       const globalAvgStrength = detection.beats.length > 0
         ? detection.beats.reduce((s, b) => s + (b.strength ?? 0), 0) / detection.beats.length
         : 0;
       // Sensitivity for how much local loudness affects multiplier (per-difficulty)
-      // Nerfed: values are halved compared to original to prevent speed spikes
-      const strengthSensitivity = (profile.strengthSensitivity ?? 0.6) * 0.5;
-      let lastMult = 1;
+      // Heavily nerfed for organic feel
+      const strengthSensitivity = (profile.strengthSensitivity ?? 0.3) * 0.35;
+      // Calm baseline: notes drift slowly until energy builds
+      const calmBaseline = 0.85;
+      let lastMult = calmBaseline;
+      // Smoothing: blend new multiplier with previous for buttery transitions
+      const smoothing = 0.4; // 0 = instant, 1 = no change
       for (let t = 0; t < detection.duration; t += step) {
         const windowBeats = detection.beats.filter(b => b.time >= t && b.time < t + win);
         const count = windowBeats.length;
         const density = count / win; // beats per second
         const ratio = avgDensity > 0 ? density / avgDensity : 1;
 
-        // Base multiplier from density (nerfed: scale reduced from 0.9/0.5 to 0.5/0.3)
-        const densityScale = difficulty === 'hard' ? 0.5 : 0.3;
-        let mult = 1 + (ratio - 1) * densityScale;
+        // Energy-based multiplier: deviation from calm baseline
+        const densityScale = difficulty === 'hard' ? 0.35 : 0.25;
+        let mult = calmBaseline + (ratio - 1) * densityScale;
 
-        // Compute local average strength and add a nerfed boost if local beats are louder
+        // Compute local average strength and add gentle boost if local beats are louder
         const localAvgStrength = windowBeats.length > 0
           ? windowBeats.reduce((s, b) => s + (b.strength ?? 0), 0) / windowBeats.length
           : 0;
         const strengthDelta = localAvgStrength - globalAvgStrength;
-        // Nerfed: reduced from 1.2/1.0 to 0.5/0.4 so loudness doesn't dominate
-        const strengthBoost = strengthDelta * strengthSensitivity * (difficulty === 'hard' ? 0.5 : 0.4);
+        const strengthBoost = strengthDelta * strengthSensitivity * (difficulty === 'hard' ? 0.4 : 0.3);
 
         mult = mult + strengthBoost;
 
@@ -474,31 +477,38 @@ export class BeatmapGenerator {
           const medianInterval = intervals[Math.floor(intervals.length / 2)];
           const localBPM = medianInterval > 0 ? 60 / medianInterval : detection.bpm;
           const bpmRatio = localBPM / detection.bpm;
-          // Gentle influence: 20% of BPM change maps to speed change
-          const bpmInfluence = 0.20;
+          // Gentle influence: 15% of BPM change maps to speed change
+          const bpmInfluence = 0.15;
           mult = mult * (1 + (bpmRatio - 1) * bpmInfluence);
         }
 
-        // Clamping strategy: on `hard` prefer to keep multiplier near/above 0.95
-        let minClamp = 0.8;
+        // Allow very quiet sections to dip low for breathing room
+        let minClamp = 0.60;
         if (difficulty === 'hard') {
-          minClamp = 0.95;
-          const allowDeepDip = ratio < 0.6 && strengthDelta < -0.12;
-          if (allowDeepDip) minClamp = 0.85;
+          minClamp = 0.70;
+          // Extra protection: only allow deepest dips during genuinely quiet sections
+          const allowDeepDip = ratio < 0.5 && strengthDelta < -0.15;
+          if (!allowDeepDip && mult < 0.75) mult = 0.75;
+        } else if (difficulty === 'extreme' || difficulty === 'deadly') {
+          minClamp = 0.65;
         }
 
-        // Clamp to allowed range — max 1.30x (nerfed from 1.5x)
+        // Clamp to allowed range — max 1.30x
+        mult = Math.max(minClamp, Math.min(1.30, mult));
+
+        // Smooth transition: blend with previous value for organic feel
+        mult = lastMult * smoothing + mult * (1 - smoothing);
         mult = Math.max(minClamp, Math.min(1.30, mult));
 
         // Only record meaningful changes to avoid jitter
-        if (Math.abs(mult - lastMult) >= 0.03) {
+        if (Math.abs(mult - lastMult) >= 0.02) {
           speedMap.push({ time: Math.max(0, t), multiplier: Number(mult.toFixed(3)) });
           lastMult = mult;
         }
       }
-      // Ensure start has a base multiplier entry
+      // Ensure start has a calm baseline entry
       if (speedMap.length === 0 || speedMap[0].time > 0) {
-        speedMap.unshift({ time: 0, multiplier: 1 });
+        speedMap.unshift({ time: 0, multiplier: calmBaseline });
       }
     } catch (e) {
       // non-fatal; fall back to no speed map
@@ -682,7 +692,8 @@ export class BeatmapGenerator {
     }
     
     // Choose pattern based on beat strength and RNG seed
-    const patternChoice = Math.floor(rng() * 12);
+    // 18 patterns for maximal variety and addictive feel
+    const patternChoice = Math.floor(rng() * 18);
     
     let lane: number;
     
@@ -752,8 +763,33 @@ export class BeatmapGenerator {
           lane = [1, 2, 1, 2, 0, 3, 1, 2, 1, 2, 1, 2, 3, 0, 2, 1][patternIndex16] % activeLanes;
           break;
           
-        default: // Alternating edges to center (0,3,1,2)
-          lane = [0, 3, 1, 2][patternIndex16 % 4] % activeLanes;
+        case 11: // Call-and-response (left side, then right side mirror)
+          // Creates a satisfying rhythmic conversation between hands
+          lane = [0, 0, 1, 0, 3, 3, 2, 3, 0, 1, 0, 0, 3, 2, 3, 3][patternIndex16] % activeLanes;
+          break;
+          
+        case 12: // Triplet flow (groups of 3 — hypnotic rolling feel)
+          lane = [0, 1, 2, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1][patternIndex16] % activeLanes;
+          break;
+          
+        case 13: // Syncopated groove (off-beat accents — brain-tingling)
+          lane = [1, 0, 2, 0, 3, 1, 0, 2, 3, 0, 1, 3, 2, 0, 3, 1][patternIndex16] % activeLanes;
+          break;
+          
+        case 14: // Rolling thunder (fast sweep left-to-right then hold)
+          lane = [0, 1, 2, 3, 3, 3, 2, 1, 0, 0, 1, 2, 3, 3, 2, 0][patternIndex16] % activeLanes;
+          break;
+          
+        case 15: // Heartbeat (double-tap rhythm like a heartbeat: ba-dum ba-dum)
+          lane = [1, 2, 1, 2, 0, 3, 0, 3, 2, 1, 2, 1, 3, 0, 3, 0][patternIndex16] % activeLanes;
+          break;
+          
+        case 16: // Double-tap cascade (pairs that flow down)
+          lane = [0, 0, 1, 1, 2, 2, 3, 3, 3, 3, 2, 2, 1, 1, 0, 0][patternIndex16] % activeLanes;
+          break;
+          
+        default: // Pendulum swing (wide arcs for a flowing groove)
+          lane = [0, 1, 3, 2, 0, 2, 3, 1, 0, 1, 3, 2, 1, 3, 2, 0][patternIndex16] % activeLanes;
           break;
       }
       

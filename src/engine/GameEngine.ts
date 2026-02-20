@@ -51,7 +51,7 @@ export { GameState, GameEvent, HitJudgment, TargetFPS, type ScoreState };
 
 const DEFAULT_CONFIG: GameEngineConfig = {
   laneCount: 4,
-  scrollSpeed: 800,
+  scrollSpeed: 550,
   hitWindow: { perfect: 0.045, good: 0.10 },
   keyBindings: ['d', 'f', 'j', 'k'],
   hitFadeDuration: 0.3,
@@ -267,11 +267,10 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
   /** Return minimum multiplier enforced by difficulty, or 0 if none. */
   private getDifficultyMinimum(): number {
-    if (this.difficulty === 'hard') return 0.8; // absolute floor for hard
-    if (this.difficulty === 'extreme') return 1.05;
-    // Lower deadly minimum so overall scroll speed is reduced slightly
-    // while remaining harder than extreme.
-    if (this.difficulty === 'deadly') return 1.10;
+    // Nerfed: allow calm sections to genuinely slow down for dynamic feel
+    if (this.difficulty === 'hard') return 0.65;
+    if (this.difficulty === 'extreme') return 0.75;
+    if (this.difficulty === 'deadly') return 0.80;
     return 0;
   }
 
@@ -281,9 +280,10 @@ export class GameEngine extends EventEmitter<GameEventMap> {
    * absolute minimum after a short sustained period.
    */
   private getDifficultyRecommendedMinimum(): number {
-    if (this.difficulty === 'hard') return 0.95; // preferred soft floor
-    if (this.difficulty === 'extreme') return 1.05;
-    if (this.difficulty === 'deadly') return 1.10;
+    // Nerfed: calmer soft floor allows breathing room in quiet sections
+    if (this.difficulty === 'hard') return 0.75;
+    if (this.difficulty === 'extreme') return 0.80;
+    if (this.difficulty === 'deadly') return 0.85;
     return 0;
   }
 
@@ -295,10 +295,10 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
   /** Sensitivity multiplier applied to upward swings (mult > 1). */
   private getDifficultySensitivity(): number {
-    // Nerfed: reduced all values to prevent loud sections from spiking speed
-    if (this.difficulty === 'hard') return 1.10;
-    if (this.difficulty === 'extreme') return 1.15;
-    if (this.difficulty === 'deadly') return 1.10;
+    // Nerfed further: minimal upward spike for organic feel
+    if (this.difficulty === 'hard') return 1.0;
+    if (this.difficulty === 'extreme') return 1.05;
+    if (this.difficulty === 'deadly') return 1.0;
     return 1;
   }
 

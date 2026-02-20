@@ -34,12 +34,13 @@ const BASE_REWARD_BY_DIFFICULTY: Record<Difficulty, number> = {
 };
 
 // Scroll speed multipliers relative to MEDIUM difficulty
+// Nerfed across the board for calmer baseline; dynamic speed map provides energy response
 const SCROLL_MULTIPLIER_BY_DIFFICULTY: Record<Difficulty, number> = {
-  easy: 1.0,
-  medium: 1.0,
-  hard: 1.2,
-  extreme: 1.35,
-  deadly: 1.5,
+  easy: 0.85,
+  medium: 0.95,
+  hard: 1.0,
+  extreme: 1.08,
+  deadly: 1.15,
 };
 
 // Rank multipliers by rank label
@@ -628,14 +629,15 @@ export function App() {
             idx++;
             t += beatSec;
           }
-          // Generate a basic speed map for fallback too
-          const fallbackSpeedMap: Array<{ time: number; multiplier: number }> = [{ time: 0, multiplier: 1 }];
+          // Generate a basic speed map for fallback too (calm baseline)
+          const calmBase = 0.85;
+          const fallbackSpeedMap: Array<{ time: number; multiplier: number }> = [{ time: 0, multiplier: calmBase }];
           for (let s = 2; s < duration; s += 2) {
             const wave = Math.sin((2 * Math.PI * s) / 30);
             const buildUp = Math.min(1, s / 25);
             const windDown = s > duration - 15 ? Math.max(0.7, 1 - (s - (duration - 15)) / 20) : 1;
-            let m = 1.0 + wave * 0.12 * buildUp * windDown;
-            m = Math.max(0.85, Math.min(1.30, m));
+            let m = calmBase + wave * 0.18 * buildUp * windDown;
+            m = Math.max(0.60, Math.min(1.30, m));
             fallbackSpeedMap.push({ time: s, multiplier: Number(m.toFixed(3)) });
           }
           beatmap = { notes, bpm, duration, difficulty, laneCount: 4, speedMap: fallbackSpeedMap };
@@ -791,11 +793,12 @@ export function App() {
       try {
         const base = gameEngine.getConfig().scrollSpeed ?? 800;
         const mult = SCROLL_MULTIPLIER_BY_DIFFICULTY[difficulty] ?? 1;
-        // If beatmap exposes BPM, scale scroll speed so notes fall faster for higher BPMs.
+        // BPM-aware scroll speed: dampened influence so fast songs don't spike unplayably.
+        // Uses 30% of BPM deviation from 120, clamped to [0.80, 1.30].
         const bpm = (beatmap as any).bpm ?? null;
         let bpmMult = 1;
         if (bpm && typeof bpm === 'number' && bpm > 0) {
-          bpmMult = Math.max(0.5, Math.min(2.5, bpm / 120));
+          bpmMult = Math.max(0.80, Math.min(1.30, 1 + (bpm / 120 - 1) * 0.3));
         } else {
           // Estimate BPM from note timings if possible
           try {
@@ -806,7 +809,7 @@ export function App() {
               const median = diffs.sort((a, b) => a - b)[Math.floor(diffs.length / 2)];
               if (median > 0) {
                 const estBpm = Math.round(60 / median);
-                bpmMult = Math.max(0.5, Math.min(2.5, estBpm / 120));
+                bpmMult = Math.max(0.80, Math.min(1.30, 1 + (estBpm / 120 - 1) * 0.3));
               }
             }
           } catch {}
@@ -941,7 +944,7 @@ export function App() {
         const bpm = (current.beatmap as any).bpm ?? null;
         let bpmMult = 1;
         if (bpm && typeof bpm === 'number' && bpm > 0) {
-          bpmMult = Math.max(0.5, Math.min(2.5, bpm / 120));
+          bpmMult = Math.max(0.80, Math.min(1.30, 1 + (bpm / 120 - 1) * 0.3));
         } else {
           try {
             const times = (current.beatmap.notes || []).map((n: any) => n.time).sort((a: number, b: number) => a - b);
@@ -951,7 +954,7 @@ export function App() {
               const median = diffs.sort((a, b) => a - b)[Math.floor(diffs.length / 2)];
               if (median > 0) {
                 const estBpm = Math.round(60 / median);
-                bpmMult = Math.max(0.5, Math.min(2.5, estBpm / 120));
+                bpmMult = Math.max(0.80, Math.min(1.30, 1 + (estBpm / 120 - 1) * 0.3));
               }
             }
           } catch {}

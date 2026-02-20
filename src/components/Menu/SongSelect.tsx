@@ -709,13 +709,14 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     // Generate heuristic speed map — simulate energy curves that build up
     // during choruses and calm down during verses. Uses a seeded oscillation
     // driven by the video ID so each song gets a unique but deterministic
-    // energy profile. Capped at 1.30x.
+    // energy profile. Calm baseline ~0.85, ramps up to 1.30x during peaks.
     const speedMap: Array<{ time: number; multiplier: number }> = [];
     let seedHash = 0;
     for (let c = 0; c < vid.length; c++) {
       seedHash = ((seedHash << 5) - seedHash + vid.charCodeAt(c)) | 0;
     }
     const seedF = (Math.abs(seedHash) % 10000) / 10000; // 0..1 deterministic seed
+    const calmBase = 0.85;
     // Simulate verse/chorus structure with overlapping sine waves
     for (let s = 0; s < durationSeconds; s += 2) {
       // Primary wave: ~30s period (verse/chorus cycle)
@@ -726,12 +727,12 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       const buildUp = Math.min(1, s / 30);
       // Calm-down towards end
       const windDown = s > durationSeconds - 20 ? Math.max(0.6, 1 - (s - (durationSeconds - 20)) / 25) : 1;
-      // Combine: base 1.0, modulated by energy waves
-      let mult = 1.0 + (wave1 * 0.15 + wave2 * 0.08) * buildUp * windDown;
-      mult = Math.max(0.80, Math.min(1.30, mult));
+      // Combine: calm baseline, modulated by energy waves
+      let mult = calmBase + (wave1 * 0.20 + wave2 * 0.10) * buildUp * windDown;
+      mult = Math.max(0.60, Math.min(1.30, mult));
       speedMap.push({ time: s, multiplier: Number(mult.toFixed(3)) });
     }
-    speedMap.unshift({ time: 0, multiplier: 1.0 });
+    speedMap.unshift({ time: 0, multiplier: calmBase });
 
     return { videoId: vid, title: videoTitle || `YouTube Song (${vid})`, durationSeconds, bpm, notes, speedMap };
   }
