@@ -259,16 +259,17 @@ export class GameEngine extends EventEmitter<GameEventMap> {
       if (absMin > 0) mult = Math.max(mult, absMin);
     }
 
-    // Hard cap at 1.30x — prevents any speed spikes beyond this ceiling
-    mult = Math.min(mult, 1.30);
+    // Cap max speed — hard gets higher ceiling for beat-drop punch
+    const maxCap = this.difficulty === 'hard' ? 1.45 : 1.30;
+    mult = Math.min(mult, maxCap);
 
     return mult;
   }
 
   /** Return minimum multiplier enforced by difficulty, or 0 if none. */
   private getDifficultyMinimum(): number {
-    // Nerfed: allow calm sections to genuinely slow down for dynamic feel
-    if (this.difficulty === 'hard') return 0.65;
+    // Hard: higher floor so slow sections don't linger
+    if (this.difficulty === 'hard') return 0.75;
     if (this.difficulty === 'extreme') return 0.75;
     if (this.difficulty === 'deadly') return 0.80;
     return 0;
@@ -280,8 +281,8 @@ export class GameEngine extends EventEmitter<GameEventMap> {
    * absolute minimum after a short sustained period.
    */
   private getDifficultyRecommendedMinimum(): number {
-    // Nerfed: calmer soft floor allows breathing room in quiet sections
-    if (this.difficulty === 'hard') return 0.75;
+    // Hard: tighter soft floor — quicker recovery from slow sections
+    if (this.difficulty === 'hard') return 0.85;
     if (this.difficulty === 'extreme') return 0.80;
     if (this.difficulty === 'deadly') return 0.85;
     return 0;
@@ -289,14 +290,14 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
   /** How long (seconds) a dip must persist before allowing absolute floor */
   private getDifficultyDipSustain(): number {
-    if (this.difficulty === 'hard') return 0.8; // require ~0.8s sustained dip
+    if (this.difficulty === 'hard') return 1.5; // require ~1.5s sustained dip before deep slow
     return 0.25; // other difficulties: short allow window
   }
 
   /** Sensitivity multiplier applied to upward swings (mult > 1). */
   private getDifficultySensitivity(): number {
-    // Nerfed further: minimal upward spike for organic feel
-    if (this.difficulty === 'hard') return 1.0;
+    // Hard: amplify upward speed swings for punchier beat drops
+    if (this.difficulty === 'hard') return 1.15;
     if (this.difficulty === 'extreme') return 1.05;
     if (this.difficulty === 'deadly') return 1.0;
     return 1;

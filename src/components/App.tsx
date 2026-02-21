@@ -38,7 +38,7 @@ const BASE_REWARD_BY_DIFFICULTY: Record<Difficulty, number> = {
 const SCROLL_MULTIPLIER_BY_DIFFICULTY: Record<Difficulty, number> = {
   easy: 0.85,
   medium: 0.95,
-  hard: 1.0,
+  hard: 1.04,
   extreme: 1.08,
   deadly: 1.15,
 };
