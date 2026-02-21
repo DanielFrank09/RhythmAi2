@@ -9,7 +9,7 @@ import { SignalingClient } from '../../multiplayer/Signaling';
 // Multiplayer UI: host/join now wired to SignalingClient; logs printed to console
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
-type SongTab = 'builtin' | 'personal' | 'youtube' | 'yt-mp3' | 'multiplayer';
+type SongTab = 'builtin' | 'personal' | 'youtube' | 'multiplayer';
 
 interface SongEntry {
   id: string;
@@ -124,16 +124,10 @@ const YOUTUBE_SONGS: SongEntry[] = [
   { id: 'yt-2', name: 'YouTube Import Placeholder #2', source: 'youtube' },
 ];
 
-const YT_MP3_SONGS: SongEntry[] = [
-  { id: 'ytmp3-1', name: 'YouTube to MP3 Placeholder #1', source: 'yt-mp3' },
-  { id: 'ytmp3-2', name: 'YouTube to MP3 Placeholder #2', source: 'yt-mp3' },
-];
-
 const TAB_OPTIONS: { id: SongTab; label: string }[] = [
   { id: 'builtin', label: 'Built In' },
   { id: 'personal', label: 'Personal' },
   { id: 'youtube', label: 'YouTube' },
-  { id: 'yt-mp3', label: 'YouTube to MP3' },
   { id: 'multiplayer', label: 'Multiplayer' },
 ];
 
@@ -809,8 +803,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const songs = useMemo(() => {
     if (activeTab === 'builtin') return BUILT_IN_SONGS;
     if (activeTab === 'personal') return [...builtSongEntries, ...personalSongs];
-    if (activeTab === 'youtube') return YOUTUBE_SONGS;
-    return YT_MP3_SONGS;
+    return [];
   }, [activeTab, personalSongs, builtSongEntries]);
 
   // Background load durations for songs that have a path or file but no known duration yet
@@ -863,6 +856,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     }
     return list;
   }, [songs, songFilter, lastPlayedMap, songDurations]);
+
+  const showsSongList = activeTab === 'builtin' || activeTab === 'personal';
 
   
 
@@ -1222,20 +1217,22 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
         {/* ── LEFT: Song list ── */}
         <section className="flex-1" style={{ overflow: 'visible' }}>
-          <div className="mb-5 flex items-center gap-4">
-            <h2 className="text-lg font-semibold text-white">Songs</h2>
-            <select
-              value={songFilter}
-              onChange={(e) => setSongFilter(e.target.value as any)}
-              className="rounded-md px-2 py-1 text-sm bg-game-panel/40 text-white"
-              aria-label="Sort songs"
-            >
-              <option value="alphabetic">Alphabetic</option>
-              <option value="lastPlayed">Last Played</option>
-              <option value="longest">Longest</option>
-              <option value="shortest">Shortest</option>
-            </select>
-          </div>
+          {showsSongList && (
+            <div className="mb-5 flex items-center gap-4">
+              <h2 className="text-lg font-semibold text-white">Songs</h2>
+              <select
+                value={songFilter}
+                onChange={(e) => setSongFilter(e.target.value as any)}
+                className="rounded-md px-2 py-1 text-sm bg-game-panel/40 text-white"
+                aria-label="Sort songs"
+              >
+                <option value="alphabetic">Alphabetic</option>
+                <option value="lastPlayed">Last Played</option>
+                <option value="longest">Longest</option>
+                <option value="shortest">Shortest</option>
+              </select>
+            </div>
+          )}
 
           {activeTab === 'youtube' ? (
             <div className="flex flex-col items-center justify-start gap-6 w-full">
@@ -1308,16 +1305,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           ) : activeTab === 'multiplayer' ? (
             <div className="flex items-center justify-center h-full min-h-[400px]">
               <MultiplayerPane />
-            </div>
-          ) : activeTab === 'yt-mp3' ? (
-            <div className="flex flex-col items-center justify-center h-full min-h-[400px] text-center">
-              <p className="text-lg text-white mb-6 font-semibold">How to download a YouTube video:</p>
-              <ol className="text-sm text-gray-300 list-decimal list-inside space-y-3 max-w-md">
-                <li>Copy YouTube link</li>
-                <li>Open <a href="https://cnvmp3.com/v51" target="_blank" rel="noopener noreferrer" className="text-blue-400 underline hover:text-blue-300">https://cnvmp3.com/v51</a></li>
-                <li>Paste YouTube link</li>
-                <li>Select MP3 and 320kbps</li>
-              </ol>
             </div>
           ) : (
             <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-8" style={{ maxHeight: '70vh' }}>
