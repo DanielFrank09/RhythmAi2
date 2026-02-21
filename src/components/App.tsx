@@ -682,6 +682,9 @@ export function App() {
 
         // Start YouTube playback
         await ytEngine.play();
+        // Resize canvas BEFORE starting so hitZoneY is computed correctly
+        // — prevents early notes from being invisible
+        gameEngine.resize();
         gameEngine.start();
         clearAudioEndedListener();
         audioEndedUnsubscribeRef.current = ytEngine.on(AudioEngineEvent.ENDED, () => {
@@ -693,7 +696,8 @@ export function App() {
         // Use ytEngine for UI updates (cast for compatibility)
         startUIUpdates(ytEngine as unknown as AudioEngine);
         setAppState('playing');
-        setTimeout(() => gameEngine.resize(), 0);
+        // Secondary resize after layout settles
+        setTimeout(() => gameEngine.resize(), 50);
         return; // done – skip normal audio path
       }
 
@@ -878,6 +882,8 @@ export function App() {
         };
         sync();
       }
+      // Resize canvas BEFORE starting so hitZoneY is computed correctly
+      gameEngine.resize();
       gameEngine.start();
       clearAudioEndedListener();
       audioEndedUnsubscribeRef.current = audioEngine.on(AudioEngineEvent.ENDED, () => {
@@ -889,8 +895,8 @@ export function App() {
       startUIUpdates(audioEngine);
       setAppState('playing');
       
-      // Resize canvas now that it's visible
-      setTimeout(() => gameEngine.resize(), 0);
+      // Secondary resize after layout settles
+      setTimeout(() => gameEngine.resize(), 50);
     } catch (err) {
       console.error('Failed to start game:', err);
       const errorMsg = (err as Error).message;
@@ -987,6 +993,8 @@ export function App() {
       // Start
       audioEngine.seek(0);
       await audioEngine.play();
+      // Resize canvas BEFORE starting so hitZoneY is computed correctly
+      gameEngine.resize();
       gameEngine.start();
       clearAudioEndedListener();
       audioEndedUnsubscribeRef.current = audioEngine.on(AudioEngineEvent.ENDED, () => {
@@ -998,8 +1006,8 @@ export function App() {
       startUIUpdates(audioEngine);
       setAppState('playing');
       
-      // Resize canvas now that it's visible
-      setTimeout(() => gameEngine.resize(), 0);
+      // Secondary resize after layout settles
+      setTimeout(() => gameEngine.resize(), 50);
     } catch (err) {
       console.error('Failed to restart:', err);
       setAppState('menu');
@@ -1198,6 +1206,8 @@ export function App() {
       failTriggeredRef.current = false;
 
       await audioEngine.play();
+      // Resize canvas BEFORE starting so hitZoneY is computed correctly
+      gameEngine.resize();
       gameEngine.start();
       clearAudioEndedListener();
       audioEndedUnsubscribeRef.current = audioEngine.on(AudioEngineEvent.ENDED, () => {
@@ -1209,7 +1219,7 @@ export function App() {
       startUIUpdates(audioEngine);
       setAppState('playing');
 
-      setTimeout(() => gameEngine.resize(), 0);
+      setTimeout(() => gameEngine.resize(), 50);
     } catch (err) {
       console.error('Failed to start built map:', err);
       alert(`Error: ${(err as Error).message}`);
@@ -1287,6 +1297,8 @@ export function App() {
       failTriggeredRef.current = false;
 
       await audioEngine.play();
+      // Resize canvas BEFORE starting so hitZoneY is computed correctly
+      gameEngine.resize();
       gameEngine.start();
       clearAudioEndedListener();
       audioEndedUnsubscribeRef.current = audioEngine.on(AudioEngineEvent.ENDED, () => {
@@ -1298,7 +1310,7 @@ export function App() {
       startUIUpdates(audioEngine);
       setAppState('playing');
 
-      setTimeout(() => gameEngine.resize(), 0);
+      setTimeout(() => gameEngine.resize(), 50);
     } catch (err) {
       console.error('Failed to test built map:', err);
       alert(`Error: ${(err as Error).message}`);

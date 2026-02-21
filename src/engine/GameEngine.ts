@@ -400,6 +400,11 @@ export class GameEngine extends EventEmitter<GameEventMap> {
       throw new Error(`GameEngine: Cannot start in state "${this.state}".`);
     }
 
+    // Ensure canvas geometry is up-to-date before spawning any notes.
+    // Without this, hitZoneY may be 0 from when the canvas was hidden,
+    // causing early notes to render off-screen (invisible).
+    this.resize();
+
     this.reset();
     this.setState(GameState.PLAYING);
 
