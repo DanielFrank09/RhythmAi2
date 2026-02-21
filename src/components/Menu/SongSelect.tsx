@@ -472,7 +472,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             placeholder="Display name"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            style={{ width: 360, height: 40, fontSize: 16, textAlign: 'center', borderRadius: 8, border: '1px solid #0b1220', padding: '6px 10px', fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
+            style={{ width: 360, height: 40, fontSize: 16, textAlign: 'center', borderRadius: 8, border: '1px solid #0b1220', padding: '6px 10px', fontFamily: 'Comic Sans MS, Comic Sans, cursive', color: '#000000' }}
           />
           <div style={{ fontSize: 13, color: '#e6f0fb', opacity: 0.9 }}>{displayName ? `Name: ${displayName}` : 'Set display name to show above Host'}</div>
           <button
