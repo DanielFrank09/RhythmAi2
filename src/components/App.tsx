@@ -10,6 +10,7 @@ import { Settings } from './Menu/Settings';
 import { GameUI } from './Game/GameUI';
 import { GameOver } from './Game/GameOver';
 import { MapBuilder, loadBuilderMaps, type BuiltMapData } from './Menu/MapBuilder';
+import { MultiplayerManager, type PlayerScore } from '../multiplayer/MultiplayerManager';
 import '../styles/global.css';
 import '../styles/components.css';
 
@@ -229,6 +230,12 @@ export function App() {
     }
   });
 
+  // ── Multiplayer state ──────────────────────────────────────────────────
+  const mpManagerRef = useRef<MultiplayerManager>(new MultiplayerManager());
+  const [isMultiplayer, setIsMultiplayer] = useState(false);
+  const isMultiplayerRef = useRef(false);
+  const [opponentScore, setOpponentScore] = useState<PlayerScore | null>(null);
+
   const scoreRef = useRef<ScoreState>(score);
   const progressRef = useRef<number>(0);
   const healthRef = useRef<number>(1);
@@ -345,6 +352,16 @@ export function App() {
       const copy = { ...score, judgments: { ...score.judgments } };
       scoreRef.current = copy;
       setScore(copy);
+      // Multiplayer: send final score to opponent
+      if (isMultiplayerRef.current && mpManagerRef.current) {
+        mpManagerRef.current.finishGame({
+          score: copy.score,
+          combo: copy.combo,
+          maxCombo: copy.maxCombo,
+          accuracy: copy.accuracy,
+          judgments: { ...copy.judgments },
+        });
+      }
       const isBuilderTest = isBuilderTestRef.current;
       const isLoss = gameOutcomeRef.current === 'lose';
       const meta = currentSongMetaRef.current;
@@ -460,6 +477,21 @@ export function App() {
         const s = scoreRef.current;
         setScore({ ...s, judgments: { ...s.judgments } });
 
+        // Multiplayer: sync our score to the opponent periodically
+        // (mpManager.startScoreSync handles the interval, we just update the latest)
+        if (isMultiplayerRef.current && mpManagerRef.current) {
+          mpManagerRef.current.updateScore({
+            score: s.score,
+            combo: s.combo,
+            maxCombo: s.maxCombo,
+            accuracy: s.accuracy,
+            judgments: { ...s.judgments },
+          });
+          // Read latest opponent score
+          const oppScore = mpManagerRef.current.getOpponentScore();
+          if (oppScore) setOpponentScore(oppScore);
+        }
+
         if (engine && engine.getState() === GameState.PLAYING && duration > 0 && currentTime >= duration - TRACK_END_EPSILON_SECONDS) {
           if (nearTrackEndAtRef.current === null) {
             nearTrackEndAtRef.current = now;
@@ -528,8 +560,35 @@ export function App() {
       gameEngineRef.current?.dispose();
       void audioEngineRef.current?.dispose();
       removeBackgroundVideo();
+      mpManagerRef.current?.cleanup();
     };
   }, [clearAudioEndedListener, stopUIUpdates]);
+
+  // ── Multiplayer event listener ────────────────────────────────────────
+  useEffect(() => {
+    const mp = mpManagerRef.current;
+    if (!mp) return;
+    const unsub = mp.on((event) => {
+      if (event.kind === 'opponent-score') {
+        setOpponentScore(event.data);
+      }
+      if (event.kind === 'opponent-finished') {
+        setOpponentScore(event.data);
+      }
+      if (event.kind === 'opponent-disconnected') {
+        // Opponent left during game — treat as their forfeit
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Callback: mark next game as multiplayer + start score sync
+  const handleMpGameStart = useCallback(() => {
+    isMultiplayerRef.current = true;
+    setIsMultiplayer(true);
+    setOpponentScore(null);
+    mpManagerRef.current?.startScoreSync();
+  }, []);
 
   useEffect(() => {
     if (appState !== 'playing') return;
@@ -1032,6 +1091,11 @@ export function App() {
     isBuilderTestRef.current = false;
     setBuilderTestMap(null);
     removeBackgroundVideo();
+    // Clean up multiplayer
+    isMultiplayerRef.current = false;
+    setIsMultiplayer(false);
+    setOpponentScore(null);
+    mpManagerRef.current?.cleanup();
     setAppState('menu');
     setActiveMultiplier(1);
   }, [clearAudioEndedListener, stopUIUpdates]);
@@ -1345,6 +1409,9 @@ export function App() {
             leaderboardRuns={leaderboardRuns}
             onMusicVolumeChange={handleMusicVolumeChange}
             activeMultiplier={activeMultiplier}
+            isMultiplayer={isMultiplayer}
+            opponentScore={opponentScore}
+            myScore={score.score}
           />
         )}
         {appState === 'playing' && isPaused && (
@@ -1354,7 +1421,7 @@ export function App() {
           </div>
         )}
         {appState === 'game-over' && (
-          <GameOver score={score} outcome={gameOutcome} onRestart={handleRestart} onMainMenu={handleMainMenu} />
+          <GameOver score={score} outcome={gameOutcome} onRestart={handleRestart} onMainMenu={handleMainMenu} isMultiplayer={isMultiplayer} opponentScore={opponentScore} />
         )}
       </div>
 
@@ -1369,6 +1436,8 @@ export function App() {
           builtSongIds={builtSongIds}
           onOpenSettings={handleOpenSettings}
           onOpenBuilder={handleOpenBuilder}
+          mpManager={mpManagerRef.current}
+          onMpGameStart={handleMpGameStart}
         />
       )}
 

@@ -1,12 +1,9 @@
 import { useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, type DragEvent } from 'react';
 import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
 import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuilder';
-// MultiplayerLobby temporarily unused — multiplayer tab shows "Under Development"
 import ShopModal from './ShopModal';
 import { AudioEngine } from '../../audio/AudioEngine';
-import { SignalingClient } from '../../multiplayer/Signaling';
-// BeatmapGenerator removed from this file because YouTube import uses Piped fallback (no server-side generation here)
-// Multiplayer UI: host/join now wired to SignalingClient; logs printed to console
+import { MultiplayerManager, type SongInfo, type LobbyState } from '../../multiplayer/MultiplayerManager';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
 type SongTab = 'builtin' | 'personal' | 'youtube' | 'multiplayer';
@@ -164,6 +161,8 @@ interface SongSelectProps {
   builtSongIds?: Set<string>;
   onOpenSettings?: () => void;
   onOpenBuilder?: () => void;
+  mpManager?: MultiplayerManager | null;
+  onMpGameStart?: () => void;
 }
 
 function fileNameToTitle(fileName: string): string {
@@ -202,7 +201,7 @@ const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
 };
 
 /* ── Component ────────────────────────────────────────────────────────── */
-export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuLightMode = false, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder }: SongSelectProps) => {
+export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuLightMode = false, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder, mpManager, onMpGameStart }: SongSelectProps) => {
   const [activeTab, setActiveTab] = useState<SongTab>('builtin');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty | null>(null);
@@ -221,308 +220,308 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   // We avoid in-page API fetches to prevent CORS issues; searches open YouTube in a new tab.
   
 
-  // --- Multiplayer pane component ---
+  // --- Multiplayer pane component (PeerJS P2P) ---
   function MultiplayerPane() {
-    const clientRef = useRef<SignalingClient | null>(null);
-    const [roomCode, setRoomCode] = useState<string | null>(null);
-    const [isHostMode, setIsHostMode] = useState(false);
-    const [logs, setLogs] = useState<string[]>([]);
+    const [role, setRole] = useState<'host' | 'guest' | null>(null);
+    const [roomCode, setRoomCode] = useState('');
+    const [lobbyState, setLobbyState] = useState<string>('idle');
+    const [opponentConnected, setOpponentConnected] = useState(false);
+    const [songInfo, setSongInfo] = useState<SongInfo | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [connecting, setConnecting] = useState(false);
     const [pin, setPin] = useState('');
     const [displayName, setDisplayName] = useState<string>(() => {
       try { return localStorage.getItem('mp_display_name') || ''; } catch { return ''; }
     });
-    const [toast, setToast] = useState<string | null>(null);
+    const [chosenFile, setChosenFile] = useState<File | null>(null);
+    const [mpDifficulty, setMpDifficulty] = useState<Difficulty>('medium');
+    const [copied, setCopied] = useState(false);
+    const fileRef = useRef<HTMLInputElement | null>(null);
+    const startTriggeredRef = useRef(false);
 
-    const pushLog = (msg: string) => {
-      console.log('[MP LOG]', msg);
-      setLogs((s) => [...s, msg].slice(-200));
-    };
+    const font: React.CSSProperties = { fontFamily: 'Comic Sans MS, Comic Sans, cursive' };
 
-    const showToast = (msg: string, ms = 3000) => {
-      setToast(msg);
-      window.setTimeout(() => setToast(null), ms);
-    };
-
-    const ensureClient = () => {
-      if (clientRef.current) return clientRef.current;
-      const c = new SignalingClient();
-      clientRef.current = c;
-      c.onMessage((type, payload, from) => {
-        console.debug('[SIGNAL]', type, payload, from);
-        pushLog(`${type}: ${typeof payload === 'object' ? JSON.stringify(payload) : String(payload)}`);
-        if (type === 'connected') pushLog('Signaling: connected');
-        if (type === 'created' || type === 'joined') {
-          const room = payload?.room ?? c.room ?? null;
-          setRoomCode(room);
-          pushLog(`Room: ${room}`);
-          // If we created the room, enter host lobby UI
-          if (type === 'created') {
-            setIsHostMode(true);
-          }
-        }
-        if (type === 'error') {
-          console.error('[SIGNAL ERROR]', payload);
+    // Listen to MultiplayerManager events
+    useEffect(() => {
+      if (!mpManager) return;
+      startTriggeredRef.current = false;
+      const unsub = mpManager.on((event) => {
+        switch (event.kind) {
+          case 'state-change':
+            setLobbyState(event.state);
+            break;
+          case 'opponent-connected':
+            setOpponentConnected(true);
+            setConnecting(false);
+            break;
+          case 'opponent-disconnected':
+            setOpponentConnected(false);
+            break;
+          case 'song-info':
+            setSongInfo(event.data);
+            break;
+          case 'start-game':
+            // Guest receives start signal from host
+            if (!startTriggeredRef.current && chosenFile) {
+              startTriggeredRef.current = true;
+              const diff = songInfo?.difficulty || 'medium';
+              const name = songInfo?.songName || chosenFile.name;
+              onMpGameStart?.();
+              onStartGame(chosenFile, diff, `mp-guest-${Date.now()}`, name);
+            }
+            break;
+          case 'error':
+            setError(event.message);
+            setConnecting(false);
+            break;
         }
       });
-      c.connect();
-      pushLog('Signaling: connect() called');
-      return c;
-    };
+      return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mpManager, chosenFile, songInfo]);
 
-    const generateRoomCode = (len = 6) => {
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-      let out = '';
-      for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
-      return out;
-    };
-
-    const handleHost = () => {
+    const handleHost = async () => {
+      if (!mpManager) return;
+      try { localStorage.setItem('mp_display_name', displayName); } catch {}
+      setError(null);
+      setConnecting(true);
       try {
-        // Generate a shareable room code immediately and show the lobby.
-        const code = generateRoomCode();
-        setIsHostMode(true);
+        const code = await mpManager.createRoom();
         setRoomCode(code);
-        pushLog(`Entering host lobby (room: ${code})`);
-
-        const c = ensureClient();
-        try { localStorage.setItem('mp_display_name', displayName); } catch {}
-        try {
-          // Ask the signaling server to create a room with our desired code.
-          c.createRoom(code);
-          // Announce our display name to peers via signaling (best-effort)
-          try { c.broadcastData({ cmd: 'meta', displayName: displayName || 'Host' }); } catch {}
-          pushLog(`Requested room creation for ${code}`);
-        } catch (err) {
-          console.error('createRoom failed', err);
-          pushLog(`createRoom failed: ${(err as Error).message}`);
-        }
+        setRole('host');
+        setConnecting(false);
       } catch (e) {
-        console.error('Host error', e);
-        pushLog(`Host error: ${(e as Error).message}`);
+        setError((e as Error).message);
+        setConnecting(false);
       }
     };
 
-    const handleJoin = () => {
+    const handleJoin = async () => {
+      if (!mpManager) return;
+      const code = pin.trim().toUpperCase();
+      if (!code) { setError('Enter a room code first'); return; }
+      try { localStorage.setItem('mp_display_name', displayName); } catch {}
+      setError(null);
+      setConnecting(true);
       try {
-        const code = pin.trim().toUpperCase();
-        if (!code) {
-          pushLog('Join failed: no PIN entered');
-          return;
-        }
-        const c = ensureClient();
-        c.joinRoom(code);
-        pushLog(`Join requested for ${code}`);
+        await mpManager.joinRoom(code);
+        setRoomCode(code);
+        setRole('guest');
+        setConnecting(false);
       } catch (e) {
-        console.error('Join error', e);
-        pushLog(`Join error: ${(e as Error).message}`);
+        setError((e as Error).message);
+        setConnecting(false);
       }
     };
 
     const handleLeave = () => {
-      try {
-        const c = clientRef.current;
-        if (c && c.ws) {
-          try { c.ws.close(); } catch {}
-        }
-        clientRef.current = null;
-        setRoomCode(null);
-        pushLog('Left room / disconnected');
-      } catch (e) {
-        console.error('Leave error', e);
+      mpManager?.cleanup();
+      setRole(null);
+      setRoomCode('');
+      setLobbyState('idle');
+      setOpponentConnected(false);
+      setSongInfo(null);
+      setChosenFile(null);
+      setError(null);
+    };
+
+    const handleCopy = () => {
+      if (roomCode) {
+        navigator.clipboard.writeText(roomCode).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2000);
+        });
       }
     };
 
-    const handleStart = () => {
-      try {
-        if (!chosenFile) {
-          pushLog('Start failed: no song selected');
-          return;
-        }
-
-        const songName = chosenFile.name;
-        const songId = `host-local-${Date.now()}`;
-
-        // Build mods payload with only speedMod (no auto)
-        const mods = { speedMod: mpSpeedMod };
-
-        // If signaling is connected, broadcast the start command to peers.
-        const c = clientRef.current;
-        const wsOpen = !!(c && (c as any).ws && (c as any).ws.readyState === WebSocket.OPEN);
-        if (wsOpen) {
-          try {
-            c.broadcastData({ cmd: 'start', ts: Date.now(), song: songName, songId, difficulty: mpDifficulty ?? 'medium', mods, hostName: displayName || 'Host' });
-              pushLog('Broadcasted start to peers');
-          } catch (err) {
-            console.error('Broadcast failed', err);
-            pushLog(`Broadcast failed: ${(err as Error).message}`);
-          }
-        } else {
-            pushLog('Signaling not connected; starting local offline game only');
-        }
-
-        // Always start the local game for the host with chosen difficulty and speed mod.
-        try {
-          onStartGame(chosenFile, (mpDifficulty ?? 'medium') as Difficulty, songId, songName, undefined, { speedMod: mpSpeedMod });
-          pushLog('Local host game started');
-          showToast(`Started ${mpDifficulty ?? 'medium'} @ ${mpSpeedMod}x`);
-        } catch (err) {
-          console.error('Local start failed', err);
-          pushLog(`Local start failed: ${(err as Error).message}`);
-        }
-      } catch (e) {
-        console.error('Start error', e);
-        pushLog(`Start error: ${(e as Error).message}`);
-      }
-    };
-
-    const [chosenFile, setChosenFile] = useState<File | null>(null);
-    const [mpDifficulty, setMpDifficulty] = useState<Difficulty | null>('medium');
-    const [mpSpeedMod, setMpSpeedMod] = useState<number>(1);
-    const fileRef = useRef<HTMLInputElement | null>(null);
-    const handleChooseFile = () => {
-      if (!fileRef.current) return;
-      fileRef.current.click();
-    };
     const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const f = e.target.files?.[0] ?? null;
-      if (f) {
-        setChosenFile(f);
-        pushLog(`Chosen file: ${f.name}`);
-      }
+      if (f) setChosenFile(f);
     };
 
-    if (isHostMode) {
-      // Host lobby view (matches provided mockup) with requested styling
-      const font = { fontFamily: 'Comic Sans MS, Comic Sans, cursive' };
+    // HOST: confirm song selection — sends song info to guest
+    const handleConfirmSong = () => {
+      if (!chosenFile || !mpManager) return;
+      mpManager.sendSongInfo({
+        songName: chosenFile.name,
+        difficulty: mpDifficulty,
+        fileSize: chosenFile.size,
+      });
+    };
+
+    // GUEST: confirm ready after uploading file
+    const handleGuestReady = () => {
+      if (!chosenFile || !mpManager) return;
+      mpManager.sendGuestReady();
+    };
+
+    // HOST: start the game for both players
+    const handleStartGame = () => {
+      if (!mpManager || !chosenFile) return;
+      startTriggeredRef.current = true;
+      mpManager.startGame();
+      // Start local game for host
+      onMpGameStart?.();
+      onStartGame(chosenFile, mpDifficulty, `mp-host-${Date.now()}`, chosenFile.name);
+    };
+
+    // ── Connected lobby view (both host and guest see this after connecting) ──
+    if (role !== null && (lobbyState !== 'idle')) {
+      const isHost = role === 'host';
+      const showSongPicker = isHost && opponentConnected && (lobbyState === 'waiting-song' || lobbyState === 'creating');
+      const showWaitingForGuest = isHost && !opponentConnected;
+      const showHostWaitingGuestReady = isHost && lobbyState === 'waiting-guest-ready';
+      const showHostReady = isHost && lobbyState === 'ready';
+      const showGuestWaitingSong = !isHost && (lobbyState === 'waiting-song');
+      const showGuestLoadFile = !isHost && lobbyState === 'waiting-guest-ready' && songInfo;
+      const showGuestReady = !isHost && lobbyState === 'ready';
+
       return (
-        <div style={{ display: 'flex', gap: 40, alignItems: 'flex-start', width: '100%', justifyContent: 'space-between', ...font }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            <button style={{ background: '#ffffff', color: '#000000', padding: '20px 48px', fontSize: 20, borderRadius: 12 }}>{displayName || 'Player 1'}</button>
-            <button style={{ background: '#ffffff', color: '#000000', padding: '20px 48px', fontSize: 20, borderRadius: 12 }}>Player 2</button>
-            <button style={{ background: '#ffffff', color: '#000000', padding: '20px 48px', fontSize: 20, borderRadius: 12 }}>Player 3</button>
-            <button style={{ background: '#ffffff', color: '#000000', padding: '20px 48px', fontSize: 20, borderRadius: 12 }}>Player 4</button>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20, width: '100%', ...font }}>
+          {/* Room code banner */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ background: '#fff', color: '#000', padding: '10px 28px', fontSize: 22, borderRadius: 10, fontWeight: 700, letterSpacing: 4 }}>{roomCode}</div>
+            <button onClick={handleCopy} style={{ padding: '8px 14px', borderRadius: 8, background: '#dbeffc', color: '#000', ...font }}>{copied ? 'Copied!' : 'Copy'}</button>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 24 }}>
-            <input ref={fileRef} type="file" accept="audio/*" onChange={onFileChange} style={{ display: 'none' }} />
-            <button onClick={handleChooseFile} style={{ background: '#dbeffc', color: '#000000', padding: '28px 54px', fontSize: 28, borderRadius: 12 }}>Choose song/mp3</button>
-            {chosenFile && <div style={{ color: '#000000' }}>{chosenFile.name}</div>}
-
-            {/* Difficulty picker shown after song selection */}
-                {chosenFile && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
-                <div style={{ fontSize: 16, color: '#fff', marginTop: 6 }}>Select difficulty</div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  {['easy', 'medium', 'hard', 'extreme', 'deadly'].map((d) => (
-                    <button
-                      key={d}
-                      onClick={() => setMpDifficulty(d as Difficulty)}
-                      style={{
-                        padding: '8px 12px',
-                        borderRadius: 8,
-                        background: mpDifficulty === d ? '#000' : '#fff',
-                        color: mpDifficulty === d ? '#fff' : '#000',
-                        fontFamily: 'Comic Sans MS, Comic Sans, cursive'
-                      }}
-                    >
-                      {d}
-                    </button>
-                  ))}
-                </div>
-
-                <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <div style={{ color: '#000' }}>Speed:</div>
-                  <select value={mpSpeedMod} onChange={(e) => setMpSpeedMod(Number(e.target.value))} style={{ fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}>
-                    <option value={0.5}>0.5x</option>
-                    <option value={0.75}>0.75x</option>
-                    <option value={1}>1x</option>
-                    <option value={1.25}>1.25x</option>
-                    <option value={1.5}>1.5x</option>
-                    <option value={2}>2x</option>
-                  </select>
-                </div>
-              </div>
-            )}
+          {/* Connection indicator */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ width: 12, height: 12, borderRadius: '50%', background: opponentConnected ? '#22c55e' : '#ef4444' }} />
+            <span style={{ color: '#fff' }}>{opponentConnected ? 'Opponent connected' : 'Waiting for opponent...'}</span>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <div style={{ background: '#ffffff', padding: '12px 24px', fontSize: 20, color: '#000000', borderRadius: 8 }}>{roomCode ?? 'Game code'}</div>
-              <button
-                onClick={() => {
-                  if (roomCode) {
-                    try { navigator.clipboard.writeText(roomCode); showToast('Room code copied'); pushLog('Room code copied to clipboard'); } catch (e) { pushLog('Copy failed'); }
-                  }
-                }}
-                style={{ padding: '8px 12px', borderRadius: 8 }}
-              >
-                Copy
-              </button>
+          {/* Players */}
+          <div style={{ display: 'flex', gap: 20 }}>
+            <div style={{ background: '#fff', color: '#000', padding: '14px 36px', fontSize: 18, borderRadius: 10 }}>
+              {displayName || (isHost ? 'Host' : 'Guest')} {isHost ? '(Host)' : '(You)'}
             </div>
-              <button onClick={handleStart} style={{ background: '#000000', color: '#ffffff', padding: '18px 36px', fontSize: 22, borderRadius: 999 }}>start</button>
+            <div style={{ background: opponentConnected ? '#fff' : '#555', color: opponentConnected ? '#000' : '#aaa', padding: '14px 36px', fontSize: 18, borderRadius: 10 }}>
+              {opponentConnected ? 'Opponent' : 'Waiting...'}
+            </div>
           </div>
+
+          {/* HOST: Pick song when guest is connected */}
+          {showSongPicker && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
+              <input ref={fileRef} type="file" accept="audio/*" onChange={onFileChange} style={{ display: 'none' }} />
+              <button onClick={() => fileRef.current?.click()} style={{ background: '#dbeffc', color: '#000', padding: '18px 40px', fontSize: 22, borderRadius: 12, ...font }}>
+                Choose song / mp3
+              </button>
+              {chosenFile && <div style={{ color: '#fff' }}>{chosenFile.name}</div>}
+              {chosenFile && (
+                <>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {(['easy', 'medium', 'hard', 'extreme', 'deadly'] as Difficulty[]).map((d) => (
+                      <button key={d} onClick={() => setMpDifficulty(d)} style={{
+                        padding: '8px 14px', borderRadius: 8,
+                        background: mpDifficulty === d ? '#000' : '#fff',
+                        color: mpDifficulty === d ? '#fff' : '#000', ...font
+                      }}>{d}</button>
+                    ))}
+                  </div>
+                  <button onClick={handleConfirmSong} style={{ background: '#22c55e', color: '#fff', padding: '14px 36px', fontSize: 18, borderRadius: 999, ...font }}>
+                    Confirm Song
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* HOST: Waiting for opponent to connect */}
+          {showWaitingForGuest && (
+            <div style={{ color: '#aaa', fontSize: 16 }}>Share the room code with your friend...</div>
+          )}
+
+          {/* HOST: Waiting for guest to load song */}
+          {showHostWaitingGuestReady && (
+            <div style={{ color: '#facc15', fontSize: 16 }}>Waiting for opponent to load the song...</div>
+          )}
+
+          {/* HOST: Both ready, start button */}
+          {showHostReady && (
+            <button onClick={handleStartGame} style={{ background: '#22c55e', color: '#fff', padding: '18px 48px', fontSize: 24, borderRadius: 999, ...font, fontWeight: 700 }}>
+              START GAME
+            </button>
+          )}
+
+          {/* GUEST: Waiting for host to pick song */}
+          {showGuestWaitingSong && (
+            <div style={{ color: '#aaa', fontSize: 16 }}>Waiting for host to select a song...</div>
+          )}
+
+          {/* GUEST: Host picked song, upload same file */}
+          {showGuestLoadFile && songInfo && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+              <div style={{ color: '#fff', fontSize: 16 }}>Host selected: <strong>{songInfo.songName}</strong> on <strong>{songInfo.difficulty}</strong></div>
+              <div style={{ color: '#aaa', fontSize: 14 }}>Upload the same MP3 file to continue</div>
+              <input ref={fileRef} type="file" accept="audio/*" onChange={onFileChange} style={{ display: 'none' }} />
+              <button onClick={() => fileRef.current?.click()} style={{ background: '#dbeffc', color: '#000', padding: '14px 36px', fontSize: 18, borderRadius: 12, ...font }}>
+                Upload Song
+              </button>
+              {chosenFile && (
+                <>
+                  <div style={{ color: '#fff' }}>{chosenFile.name}</div>
+                  <button onClick={handleGuestReady} style={{ background: '#22c55e', color: '#fff', padding: '14px 36px', fontSize: 18, borderRadius: 999, ...font }}>
+                    Ready!
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* GUEST: Ready, waiting for host to start */}
+          {showGuestReady && (
+            <div style={{ color: '#22c55e', fontSize: 18, fontWeight: 700 }}>Ready! Waiting for host to start...</div>
+          )}
+
+          {error && <div style={{ color: '#ef4444', fontSize: 14 }}>{error}</div>}
+
+          <button onClick={handleLeave} style={{ background: '#f8d7da', color: '#210712', padding: '10px 24px', fontSize: 14, borderRadius: 10, marginTop: 8, ...font }}>
+            Leave Room
+          </button>
         </div>
       );
     }
 
+    // ── Initial view: host or join ──
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-          <input
-            placeholder="Display name"
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            style={{ width: 360, height: 40, fontSize: 16, textAlign: 'center', borderRadius: 8, border: '1px solid #0b1220', padding: '6px 10px', fontFamily: 'Comic Sans MS, Comic Sans, cursive', color: '#000000' }}
-          />
-          <div style={{ fontSize: 13, color: '#e6f0fb', opacity: 0.9 }}>{displayName ? `Name: ${displayName}` : 'Set display name to show above Host'}</div>
-          <button
-            onClick={handleHost}
-            className="btn"
-            style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 12, fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
-          >
-            Host
-          </button>
-        </div>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18, ...font }}>
+        <input
+          placeholder="Display name"
+          value={displayName}
+          onChange={(e) => setDisplayName(e.target.value)}
+          style={{ width: 360, height: 40, fontSize: 16, textAlign: 'center', borderRadius: 8, border: '1px solid #0b1220', padding: '6px 10px', color: '#000000', ...font }}
+        />
+        <div style={{ fontSize: 13, color: '#e6f0fb', opacity: 0.9 }}>{displayName ? `Name: ${displayName}` : 'Set display name'}</div>
+
+        <button
+          onClick={handleHost}
+          disabled={connecting}
+          className="btn"
+          style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 12, ...font, opacity: connecting ? 0.6 : 1 }}
+        >
+          {connecting ? 'Connecting...' : 'Host'}
+        </button>
+
+        <div style={{ width: '80%', height: 1, background: '#333', margin: '4px 0' }} />
 
         <input
-          placeholder="Enter PIN"
+          placeholder="Enter Room Code"
           value={pin}
-          onChange={(e) => setPin(e.target.value)}
-          style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 12, border: '1px solid #0b1220', background: '#ffffff', color: '#071124', fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
+          onChange={(e) => setPin(e.target.value.toUpperCase())}
+          style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 12, border: '1px solid #0b1220', background: '#fff', color: '#071124', letterSpacing: 4, ...font }}
         />
 
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button
-            onClick={handleJoin}
-            className="btn"
-            style={{ background: '#dbeffc', color: '#071124', padding: '18px 36px', fontSize: 18, borderRadius: 12, fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
-          >
-            Join
-          </button>
+        <button
+          onClick={handleJoin}
+          disabled={connecting}
+          className="btn"
+          style={{ background: '#dbeffc', color: '#071124', padding: '18px 48px', fontSize: 18, borderRadius: 12, ...font, opacity: connecting ? 0.6 : 1 }}
+        >
+          {connecting ? 'Joining...' : 'Join'}
+        </button>
 
-          <button
-            onClick={handleLeave}
-            className="btn"
-            style={{ background: '#f8d7da', color: '#210712', padding: '12px 18px', fontSize: 14, borderRadius: 12, fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}
-          >
-            Disconnect
-          </button>
-        </div>
-
-        <div style={{ width: 560, maxHeight: 200, overflow: 'auto', background: '#071124', color: '#e6f0fb', padding: 12, borderRadius: 12, fontFamily: 'Comic Sans MS, Comic Sans, cursive' }}>
-          <div style={{ fontWeight: 700, marginBottom: 6 }}>Multiplayer Log</div>
-          {roomCode && <div><strong>Room:</strong> {roomCode}</div>}
-          <div>
-            {logs.map((l, i) => (
-              <div key={i} style={{ fontSize: 12, opacity: 0.95 }}>{l}</div>
-            ))}
-          </div>
-        </div>
-        {toast && (
-          <div style={{ position: 'fixed', bottom: 20, right: 20, background: '#111827', color: '#fff', padding: '10px 14px', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,0.4)' }}>
-            {toast}
-          </div>
-        )}
+        {error && <div style={{ color: '#ef4444', fontSize: 14, textAlign: 'center', maxWidth: 400 }}>{error}</div>}
       </div>
     );
   }

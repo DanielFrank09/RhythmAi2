@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import type { ScoreState } from '../../engine/types';
+import type { PlayerScore } from '../../multiplayer/MultiplayerManager';
 import { Scoreboard } from './Scoreboard';
 // Combo is now shown inline in the top-controls; keep component import for other uses
 // but avoid unused import warning by removing it here.
@@ -29,6 +30,9 @@ interface GameUIProps {
   }>;
   onMusicVolumeChange: (volume: number) => void;
   activeMultiplier?: number;
+  isMultiplayer?: boolean;
+  opponentScore?: PlayerScore | null;
+  myScore?: number;
 }
 
 const HEALTH_BAR_STYLES: Record<GameUIProps['healthBarColor'], { color: string; shadow: string }> = {
@@ -54,7 +58,7 @@ const HEALTH_BAR_STYLES: Record<GameUIProps['healthBarColor'], { color: string; 
   },
 };
 
-export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, healthBarColor, musicVolume, leaderboardRuns, onMusicVolumeChange, activeMultiplier = 1 }) => {
+export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, healthBarColor, musicVolume, leaderboardRuns, onMusicVolumeChange, activeMultiplier = 1, isMultiplayer = false, opponentScore = null, myScore = 0 }) => {
   const isSlava = songName.toLowerCase().includes('tel_aviv') || songName.toLowerCase().includes('slava');
   const clampedHealth = Math.max(0, Math.min(1, health));
   const barStyle = HEALTH_BAR_STYLES[healthBarColor];
@@ -112,6 +116,25 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
           </div>
         )}
       </div>
+
+      {/* Multiplayer VS panel — shown next to leaderboard */}
+      {isMultiplayer && (
+        <div className="mp-vs-panel">
+          <div className="mp-vs-panel__title">VS Opponent</div>
+          {opponentScore ? (
+            <>
+              <div className="mp-vs-panel__score">{opponentScore.score.toLocaleString()}</div>
+              <div className="mp-vs-panel__stat">{opponentScore.accuracy.toFixed(1)}% acc</div>
+              <div className="mp-vs-panel__stat">{opponentScore.combo}x combo</div>
+              <div className={`mp-vs-panel__diff ${myScore >= opponentScore.score ? 'mp-vs-panel__diff--ahead' : 'mp-vs-panel__diff--behind'}`}>
+                {myScore >= opponentScore.score ? '+' : '-'}{Math.abs(myScore - opponentScore.score).toLocaleString()}
+              </div>
+            </>
+          ) : (
+            <div className="mp-vs-panel__waiting">Connecting...</div>
+          )}
+        </div>
+      )}
       <ProgressBar progress={progress} />
       
       <div className="game-volume-controls">
