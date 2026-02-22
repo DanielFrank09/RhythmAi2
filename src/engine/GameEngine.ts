@@ -260,10 +260,10 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     }
 
     // Cap max speed — all difficulties get higher ceilings for dynamic feel
-    const maxCap = this.difficulty === 'hard' ? 1.55
-      : this.difficulty === 'extreme' ? 1.45
-      : this.difficulty === 'deadly' ? 1.40
-      : 1.30;
+    const maxCap = this.difficulty === 'hard' ? 1.45
+      : this.difficulty === 'extreme' ? 1.35
+      : this.difficulty === 'deadly' ? 1.30
+      : 1.20;
     mult = Math.min(mult, maxCap);
 
     return mult;
