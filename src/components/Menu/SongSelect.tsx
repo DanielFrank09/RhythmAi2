@@ -3,7 +3,7 @@ import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
 import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuilder';
 import ShopModal from './ShopModal';
 import { AudioEngine } from '../../audio/AudioEngine';
-import { MultiplayerManager, type SongInfo, type LobbyState } from '../../multiplayer/MultiplayerManager';
+import { MultiplayerManager, type SongInfo } from '../../multiplayer/MultiplayerManager';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
 type SongTab = 'builtin' | 'personal' | 'youtube' | 'multiplayer';
@@ -116,10 +116,7 @@ const BUILT_IN_SONGS: SongEntry[] = [
   { id: 'b23', name: 'Bay City', source: 'builtin', path: '/music/黄昏のBAY CITY 0.mp3' },
 ];
 
-const YOUTUBE_SONGS: SongEntry[] = [
-  { id: 'yt-1', name: 'YouTube Import Placeholder #1', source: 'youtube' },
-  { id: 'yt-2', name: 'YouTube Import Placeholder #2', source: 'youtube' },
-];
+
 
 const TAB_OPTIONS: { id: SongTab; label: string }[] = [
   { id: 'builtin', label: 'Built In' },

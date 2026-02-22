@@ -439,14 +439,13 @@ export class BeatmapGenerator {
         ? detection.beats.reduce((s, b) => s + (b.strength ?? 0), 0) / detection.beats.length
         : 0;
       // Sensitivity for how much local loudness affects multiplier (per-difficulty)
-      const strengthDampener = difficulty === 'hard' ? 0.55 : 0.35;
+      const strengthDampener = difficulty === 'hard' ? 0.85 : 0.65;
       const strengthSensitivity = (profile.strengthSensitivity ?? 0.3) * strengthDampener;
-      // Calm baseline: notes drift slowly until energy builds
-      const calmBaseline = 0.85;
+      // Calm baseline raised so even average sections feel peppy
+      const calmBaseline = 1.05;
       let lastMult = calmBaseline;
-      // Smoothing: blend new multiplier with previous for buttery transitions
-      // Hard uses lower smoothing for snappier beat-drop response
-      const smoothing = difficulty === 'hard' ? 0.25 : 0.4;
+      // Smoothing: lower = snappier response to energy changes
+      const smoothing = difficulty === 'hard' ? 0.15 : 0.25;
       for (let t = 0; t < detection.duration; t += step) {
         const windowBeats = detection.beats.filter(b => b.time >= t && b.time < t + win);
         const count = windowBeats.length;
@@ -455,7 +454,7 @@ export class BeatmapGenerator {
 
         // Energy-based multiplier: deviation from calm baseline
         // Hard gets stronger density response for punchier beat drops
-        const densityScale = difficulty === 'hard' ? 0.55 : 0.25;
+        const densityScale = difficulty === 'hard' ? 0.80 : 0.50;
         let mult = calmBaseline + (ratio - 1) * densityScale;
 
         // Compute local average strength and add gentle boost if local beats are louder
@@ -463,7 +462,7 @@ export class BeatmapGenerator {
           ? windowBeats.reduce((s, b) => s + (b.strength ?? 0), 0) / windowBeats.length
           : 0;
         const strengthDelta = localAvgStrength - globalAvgStrength;
-        const strengthBoost = strengthDelta * strengthSensitivity * (difficulty === 'hard' ? 0.65 : 0.3);
+        const strengthBoost = strengthDelta * strengthSensitivity * (difficulty === 'hard' ? 1.0 : 0.65);
 
         mult = mult + strengthBoost;
 
@@ -480,21 +479,21 @@ export class BeatmapGenerator {
           const localBPM = medianInterval > 0 ? 60 / medianInterval : detection.bpm;
           const bpmRatio = localBPM / detection.bpm;
           // BPM influence: hard gets stronger tempo-driven speed changes
-          const bpmInfluence = difficulty === 'hard' ? 0.25 : 0.15;
+          const bpmInfluence = difficulty === 'hard' ? 0.40 : 0.28;
           mult = mult * (1 + (bpmRatio - 1) * bpmInfluence);
         }
 
-        // Allow very quiet sections to dip low for breathing room
-        let minClamp = 0.60;
-        let maxClamp = 1.30;
+        // Floors raised — even quiet sections stay fast; peaks go higher
+        let minClamp = 0.80;
+        let maxClamp = 1.65;
         if (difficulty === 'hard') {
-          minClamp = 0.78;
-          maxClamp = 1.45; // allow beat drops to really punch
-          // Extra protection: only allow deepest dips during genuinely quiet sections
+          minClamp = 0.90;
+          maxClamp = 1.80; // let beat drops really punch
           const allowDeepDip = ratio < 0.5 && strengthDelta < -0.15;
-          if (!allowDeepDip && mult < 0.82) mult = 0.82;
+          if (!allowDeepDip && mult < 0.95) mult = 0.95;
         } else if (difficulty === 'extreme' || difficulty === 'deadly') {
-          minClamp = 0.65;
+          minClamp = 0.85;
+          maxClamp = 1.75;
         }
 
         // Clamp to allowed range
