@@ -96,68 +96,68 @@ interface DifficultyProfile {
 
 const DIFFICULTY_PROFILES: Record<Difficulty, DifficultyProfile> = {
   easy: {
-    sensitivity: 0.3,
+    sensitivity: 0.35,
     minLaneGap: 0.6,
     minGlobalGap: 0.4,
     maxChordSize: 1,
-    densityFactor: 0.3,
+    densityFactor: 0.35,
     activeLanes: 3,
-    strengthFloor: 0.4,
-    holdFraction: 0.5,
+    strengthFloor: 0.32,
+    holdFraction: 0.55,
     minSustainDuration: 0.6,
-    strengthSensitivity: 0.10,
+    strengthSensitivity: 0.20,
   },
   medium: {
-    sensitivity: 0.55,
+    sensitivity: 0.58,
     minLaneGap: 0.3,
     minGlobalGap: 0.2,
     maxChordSize: 2,
-    densityFactor: 0.65,
+    densityFactor: 0.68,
     activeLanes: 4,
-    strengthFloor: 0.18,
-    holdFraction: 0.65,
+    strengthFloor: 0.14,
+    holdFraction: 0.68,
     minSustainDuration: 0.4,
-    strengthSensitivity: 0.20,
+    strengthSensitivity: 0.35,
   },
   hard: {
-    sensitivity: 0.68,
+    sensitivity: 0.72,
     minLaneGap: 0.22,
     minGlobalGap: 0.15,
     maxChordSize: 2,
-    densityFactor: 0.72,
+    densityFactor: 0.76,
     activeLanes: 4,
-    strengthFloor: 0.16,
-    holdFraction: 0.7,
+    strengthFloor: 0.12,
+    holdFraction: 0.72,
     minSustainDuration: 0.35,
     // Boosted: higher sensitivity for punchier beat-drop speed response
-    strengthSensitivity: 0.55,
+    strengthSensitivity: 0.70,
   },
   extreme: {
     // Nerfed: wider gaps, lower density, smaller chords for playable challenge
-    sensitivity: 0.70,
+    sensitivity: 0.74,
     minLaneGap: 0.20,
     minGlobalGap: 0.14,
     maxChordSize: 2,
-    densityFactor: 0.78,
+    densityFactor: 0.80,
     activeLanes: 4,
-    strengthFloor: 0.14,
-    holdFraction: 0.8,
+    strengthFloor: 0.10,
+    holdFraction: 0.82,
     minSustainDuration: 0.3,
-    strengthSensitivity: 0.25,
+    strengthSensitivity: 0.45,
   },
   deadly: {
     // Nerfed: still hardest but now playable. Wider gaps, fewer chords,
     // lower density so it's demanding without being impossible.
-    sensitivity: 0.78,
+    sensitivity: 0.82,
     minLaneGap: 0.16,
     minGlobalGap: 0.11,
     maxChordSize: 3,
-    densityFactor: 0.82,
+    densityFactor: 0.85,
     activeLanes: 4,
-    strengthFloor: 0.10,
-    holdFraction: 0.88,
+    strengthFloor: 0.08,
+    holdFraction: 0.90,
     minSustainDuration: 0.22,
-    strengthSensitivity: 0.30,
+    strengthSensitivity: 0.50,
   },
 };
 
@@ -260,17 +260,17 @@ export class BeatmapGenerator {
     const avgVocalWeight = vocalWeights.length > 0
       ? vocalWeights.reduce((s, w) => s + w, 0) / vocalWeights.length
       : 0.5;
-    const isVocalSong = avgVocalWeight > 0.35;
+    const isVocalSong = avgVocalWeight > 0.30;
 
     if (isVocalSong) {
       for (let i = 0; i < beats.length; i++) {
         const vw = vocalWeights[i];
-        if (vw > 0.4) {
+        if (vw > 0.35) {
           // Boost vocal beats so they survive density culling
-          beats[i] = { ...beats[i], strength: Math.min(1, beats[i].strength * (1 + vw * 0.5)) };
+          beats[i] = { ...beats[i], strength: Math.min(1, beats[i].strength * (1 + vw * 0.65)) };
         } else {
           // Slightly demote non-vocal beats
-          beats[i] = { ...beats[i], strength: beats[i].strength * 0.85 };
+          beats[i] = { ...beats[i], strength: beats[i].strength * 0.82 };
         }
       }
     }
@@ -439,13 +439,13 @@ export class BeatmapGenerator {
         ? detection.beats.reduce((s, b) => s + (b.strength ?? 0), 0) / detection.beats.length
         : 0;
       // Sensitivity for how much local loudness affects multiplier (per-difficulty)
-      const strengthDampener = difficulty === 'hard' ? 0.85 : 0.65;
+      const strengthDampener = difficulty === 'hard' ? 0.90 : 0.78;
       const strengthSensitivity = (profile.strengthSensitivity ?? 0.3) * strengthDampener;
       // Calm baseline raised so even average sections feel peppy
-      const calmBaseline = 1.05;
+      const calmBaseline = 1.12;
       let lastMult = calmBaseline;
       // Smoothing: lower = snappier response to energy changes
-      const smoothing = difficulty === 'hard' ? 0.15 : 0.25;
+      const smoothing = difficulty === 'hard' ? 0.10 : 0.18;
       for (let t = 0; t < detection.duration; t += step) {
         const windowBeats = detection.beats.filter(b => b.time >= t && b.time < t + win);
         const count = windowBeats.length;
@@ -454,7 +454,7 @@ export class BeatmapGenerator {
 
         // Energy-based multiplier: deviation from calm baseline
         // Hard gets stronger density response for punchier beat drops
-        const densityScale = difficulty === 'hard' ? 0.80 : 0.50;
+        const densityScale = difficulty === 'hard' ? 0.95 : 0.65;
         let mult = calmBaseline + (ratio - 1) * densityScale;
 
         // Compute local average strength and add gentle boost if local beats are louder
@@ -462,7 +462,7 @@ export class BeatmapGenerator {
           ? windowBeats.reduce((s, b) => s + (b.strength ?? 0), 0) / windowBeats.length
           : 0;
         const strengthDelta = localAvgStrength - globalAvgStrength;
-        const strengthBoost = strengthDelta * strengthSensitivity * (difficulty === 'hard' ? 1.0 : 0.65);
+        const strengthBoost = strengthDelta * strengthSensitivity * (difficulty === 'hard' ? 1.2 : 0.80);
 
         mult = mult + strengthBoost;
 
@@ -479,21 +479,21 @@ export class BeatmapGenerator {
           const localBPM = medianInterval > 0 ? 60 / medianInterval : detection.bpm;
           const bpmRatio = localBPM / detection.bpm;
           // BPM influence: hard gets stronger tempo-driven speed changes
-          const bpmInfluence = difficulty === 'hard' ? 0.40 : 0.28;
+          const bpmInfluence = difficulty === 'hard' ? 0.50 : 0.35;
           mult = mult * (1 + (bpmRatio - 1) * bpmInfluence);
         }
 
         // Floors raised — even quiet sections stay fast; peaks go higher
-        let minClamp = 0.80;
-        let maxClamp = 1.65;
+        let minClamp = 0.88;
+        let maxClamp = 1.80;
         if (difficulty === 'hard') {
-          minClamp = 0.90;
-          maxClamp = 1.80; // let beat drops really punch
+          minClamp = 0.95;
+          maxClamp = 2.00; // let beat drops really punch
           const allowDeepDip = ratio < 0.5 && strengthDelta < -0.15;
-          if (!allowDeepDip && mult < 0.95) mult = 0.95;
+          if (!allowDeepDip && mult < 1.00) mult = 1.00;
         } else if (difficulty === 'extreme' || difficulty === 'deadly') {
-          minClamp = 0.85;
-          maxClamp = 1.75;
+          minClamp = 0.92;
+          maxClamp = 1.90;
         }
 
         // Clamp to allowed range
@@ -616,8 +616,8 @@ export class BeatmapGenerator {
     const sr = buffer.sampleRate;
     const N = 2048;
     const hzPerBin = sr / N;
-    const vocalLow = 200;
-    const vocalHigh = 4000;
+    const vocalLow = 180;
+    const vocalHigh = 4500;
 
     // Hann window
     const win = new Float32Array(N);
@@ -1065,8 +1065,8 @@ export class BeatmapGenerator {
 
     // 3. Mark frames as "sustain" if energy is above threshold AND flux is low
     //    (high energy = something is sounding; low flux = no new onset = sustain)
-    const rmsThreshold = 0.15;  // minimum energy to be considered "sounding"
-    const fluxCeiling = 0.25;   // maximum flux to be considered "sustained" (no transient)
+    const rmsThreshold = 0.12;  // minimum energy to be considered "sounding" (more sensitive)
+    const fluxCeiling = 0.30;   // maximum flux to be considered "sustained" (slightly more lenient)
     const isSustain = new Uint8Array(numFrames);
 
     // Also exclude frames that are too close to a detected beat/onset
@@ -1531,7 +1531,7 @@ export class BeatmapGenerator {
   ): BeatmapNote[] {
     if (notes.length === 0) return notes;
 
-    const MIN_GAP = 3.0;  // Only fill gaps longer than 3 seconds
+    const MIN_GAP = 2.5;  // Only fill gaps longer than 2.5 seconds (was 3s)
     const HOLD_MIN = 1.2; // Minimum hold note length
     const HOLD_MAX = 4.0; // Maximum hold note length
     const NOTE_SPACING = 0.4; // Space between start of consecutive fill notes

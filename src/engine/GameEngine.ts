@@ -259,8 +259,11 @@ export class GameEngine extends EventEmitter<GameEventMap> {
       if (absMin > 0) mult = Math.max(mult, absMin);
     }
 
-    // Cap max speed — hard gets higher ceiling for beat-drop punch
-    const maxCap = this.difficulty === 'hard' ? 1.45 : 1.30;
+    // Cap max speed — all difficulties get higher ceilings for dynamic feel
+    const maxCap = this.difficulty === 'hard' ? 1.70
+      : this.difficulty === 'extreme' ? 1.60
+      : this.difficulty === 'deadly' ? 1.55
+      : 1.45;
     mult = Math.min(mult, maxCap);
 
     return mult;
@@ -268,10 +271,11 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
   /** Return minimum multiplier enforced by difficulty, or 0 if none. */
   private getDifficultyMinimum(): number {
-    // Hard: higher floor so slow sections don't linger
-    if (this.difficulty === 'hard') return 0.75;
-    if (this.difficulty === 'extreme') return 0.75;
-    if (this.difficulty === 'deadly') return 0.80;
+    // Raised floors — keeps speed from dropping too low
+    if (this.difficulty === 'hard') return 0.85;
+    if (this.difficulty === 'extreme') return 0.82;
+    if (this.difficulty === 'deadly') return 0.85;
+    if (this.difficulty === 'medium') return 0.70;
     return 0;
   }
 
@@ -281,26 +285,29 @@ export class GameEngine extends EventEmitter<GameEventMap> {
    * absolute minimum after a short sustained period.
    */
   private getDifficultyRecommendedMinimum(): number {
-    // Hard: tighter soft floor — quicker recovery from slow sections
-    if (this.difficulty === 'hard') return 0.85;
-    if (this.difficulty === 'extreme') return 0.80;
-    if (this.difficulty === 'deadly') return 0.85;
+    // Tighter soft floors — quicker recovery from slow sections
+    if (this.difficulty === 'hard') return 0.92;
+    if (this.difficulty === 'extreme') return 0.88;
+    if (this.difficulty === 'deadly') return 0.90;
+    if (this.difficulty === 'medium') return 0.80;
     return 0;
   }
 
   /** How long (seconds) a dip must persist before allowing absolute floor */
   private getDifficultyDipSustain(): number {
-    if (this.difficulty === 'hard') return 1.5; // require ~1.5s sustained dip before deep slow
-    return 0.25; // other difficulties: short allow window
+    if (this.difficulty === 'hard') return 1.0; // require ~1s sustained dip before deep slow
+    if (this.difficulty === 'extreme') return 0.8;
+    return 0.2; // other difficulties: short allow window
   }
 
   /** Sensitivity multiplier applied to upward swings (mult > 1). */
   private getDifficultySensitivity(): number {
-    // Hard: amplify upward speed swings for punchier beat drops
-    if (this.difficulty === 'hard') return 1.15;
-    if (this.difficulty === 'extreme') return 1.05;
-    if (this.difficulty === 'deadly') return 1.0;
-    return 1;
+    // All difficulties get amplified upward speed swings for snappier feel
+    if (this.difficulty === 'hard') return 1.30;
+    if (this.difficulty === 'extreme') return 1.20;
+    if (this.difficulty === 'deadly') return 1.15;
+    if (this.difficulty === 'medium') return 1.10;
+    return 1.05; // even easy gets a slight boost
   }
 
   /** Update target FPS at runtime. */

@@ -49,10 +49,10 @@ export interface BeatDetectionResult {
 const DEFAULT_CONFIG: BeatDetectorConfig = {
   fftSize: 1024,
   hopSize: 512,
-  thresholdMultiplier: 1.5,
+  thresholdMultiplier: 1.4,
   thresholdWindowSize: 10,
-  minOnsetGap: 0.1,
-  sensitivity: 0.5,
+  minOnsetGap: 0.08,
+  sensitivity: 0.55,
 };
 
 export class BeatDetector {
