@@ -864,6 +864,13 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
     };
   }, [noteDrag, duration, snapTime, pxPerSec, pushHistorySnapshot]);
 
+  /* ── Sync DOM scroll position from scrollLeft state ── */
+  useEffect(() => {
+    if (timelineRef.current && timelineRef.current.scrollLeft !== scrollLeft) {
+      timelineRef.current.scrollLeft = scrollLeft;
+    }
+  }, [scrollLeft]);
+
   /* ── Auto-scroll during playback ── */
   useEffect(() => {
     if (!isPlaying || !timelineRef.current) return;
@@ -1063,8 +1070,8 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   // Scroll handler
   const handleScroll = useCallback(
     (e: React.WheelEvent) => {
+      e.preventDefault(); // always stop native scroll so DOM position is driven solely by React state
       if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
         setPxPerSec((p) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, p - e.deltaY * 0.5)));
       } else {
         setScrollLeft((s) => Math.max(0, Math.min(totalWidth - 200, s + e.deltaY + e.deltaX)));
@@ -1517,6 +1524,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
           onPointerMove={handleTimelinePointerMove}
           onPointerLeave={handleTimelinePointerLeave}
           onContextMenu={handleTimelineContextMenu}
+          onScroll={(e) => setScrollLeft(e.currentTarget.scrollLeft)}
           style={{ touchAction: 'pan-x' }}
         >
           <div className="builder-timeline-inner" style={{ width: totalWidth }}>
