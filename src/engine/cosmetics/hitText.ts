@@ -20,13 +20,20 @@ export const HIT_TEXT_REGISTRY: Record<string, HitTextSkin> = {
     effect: 'none',
   },
   hit_japanese: {
-    font: 'bold 16px monospace',
+    font: 'bold 48px "Yu Mincho", "MS Mincho", serif',
     color: '#ffffff',
-    effect: 'image',
-    images: {
-      perfect: '/images/japanese_perfect.png',
-      good: '/images/japanese_good.png',
-      miss: '/images/japanese_miss.png',
+    perfectColor: '#ffffff',
+    goodColor: '#ffffff',
+    missColor: '#ffffff',
+    glowColor: '#ffffff',
+    perfectGlowColor: '#0088ff',
+    goodGlowColor: '#00ff00',
+    missGlowColor: '#ff0000',
+    effect: 'glow',
+    textOverride: {
+      perfect: '完',
+      good: '良',
+      miss: '逸',
     }
   },
   hit_flame: {
@@ -101,8 +108,22 @@ export function drawHitFeedback(
   ctx.textBaseline = 'middle';
   ctx.font = skin.font;
 
-  const isPerfect = text === 'PERFECT';
-  const color = isPerfect ? (skin.perfectColor ?? skin.color) : (skin.goodColor ?? skin.color);
+  let color = skin.color;
+  if (text === 'PERFECT') color = skin.perfectColor ?? skin.color;
+  else if (text === 'GOOD') color = skin.goodColor ?? skin.color;
+  else if (text === 'MISS') color = skin.missColor ?? skin.color;
+
+  let glowColor = skin.glowColor ?? color;
+  if (text === 'PERFECT') glowColor = skin.perfectGlowColor ?? skin.glowColor ?? color;
+  else if (text === 'GOOD') glowColor = skin.goodGlowColor ?? skin.glowColor ?? color;
+  else if (text === 'MISS') glowColor = skin.missGlowColor ?? skin.glowColor ?? color;
+
+  let drawText = text;
+  if (skin.textOverride) {
+    if (text === 'PERFECT') drawText = skin.textOverride.perfect;
+    else if (text === 'GOOD') drawText = skin.textOverride.good;
+    else if (text === 'MISS') drawText = skin.textOverride.miss;
+  }
 
   let drawX = x;
   let drawY = y;
@@ -133,7 +154,7 @@ export function drawHitFeedback(
       return; // Skip text drawing
     }
     case 'glow': {
-      ctx.shadowColor = color;
+      ctx.shadowColor = glowColor;
       ctx.shadowBlur = 12 + Math.sin(elapsed * 12) * 4;
       break;
     }
@@ -147,9 +168,9 @@ export function drawHitFeedback(
       // RGB split
       const offset = Math.max(0, 1 - elapsed * 3) * 3;
       ctx.fillStyle = `rgba(255, 0, 0, ${alpha * 0.6})`;
-      ctx.fillText(text, drawX - offset, drawY);
+      ctx.fillText(drawText, drawX - offset, drawY);
       ctx.fillStyle = `rgba(0, 255, 255, ${alpha * 0.6})`;
-      ctx.fillText(text, drawX + offset, drawY);
+      ctx.fillText(drawText, drawX + offset, drawY);
       // Main text on top
       break;
     }
@@ -159,6 +180,6 @@ export function drawHitFeedback(
   }
 
   ctx.fillStyle = color;
-  ctx.fillText(text, drawX, drawY);
+  ctx.fillText(drawText, drawX, drawY);
   ctx.restore();
 }

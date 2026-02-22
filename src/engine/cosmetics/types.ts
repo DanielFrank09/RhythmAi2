@@ -29,8 +29,18 @@ export interface HitTextSkin {
   color: string;
   perfectColor?: string;
   goodColor?: string;
+  missColor?: string;
+  glowColor?: string;
+  perfectGlowColor?: string;
+  goodGlowColor?: string;
+  missGlowColor?: string;
   effect: HitTextEffect;
   images?: {
+    perfect: string;
+    good: string;
+    miss: string;
+  };
+  textOverride?: {
     perfect: string;
     good: string;
     miss: string;
