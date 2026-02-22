@@ -22,6 +22,8 @@ interface SongEntry {
   path?: string;
   file?: File;
   youtubeVideoId?: string;
+  songId?: string;           // djb2-based deterministic ID for multiplayer matching
+  duration?: number;         // audio duration in seconds
 }
 
 interface PersonalSongRecord {
@@ -29,6 +31,8 @@ interface PersonalSongRecord {
   name: string;
   file?: File;
   youtubeVideoId?: string;
+  songId?: string;
+  duration?: number;
 }
 
 const PERSONAL_DB_NAME = 'rhythm-game-personal-songs';
@@ -68,6 +72,8 @@ async function loadPersonalSongsFromDb(): Promise<SongEntry[]> {
           source: 'personal' as const,
           file: record.file,
           youtubeVideoId: record.youtubeVideoId,
+          songId: record.songId,
+          duration: record.duration,
         }))
       );
     };
@@ -86,13 +92,45 @@ async function savePersonalSongsToDb(songs: SongEntry[]): Promise<void> {
     store.clear();
     songs.forEach((song) => {
       if (song.file || song.youtubeVideoId) {
-        store.put({ id: song.id, name: song.name, file: song.file, youtubeVideoId: song.youtubeVideoId } satisfies PersonalSongRecord);
+        store.put({ id: song.id, name: song.name, file: song.file, youtubeVideoId: song.youtubeVideoId, songId: song.songId, duration: song.duration } satisfies PersonalSongRecord);
       }
     });
 
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
   });
+}
+
+/** Helper: get audio duration from a File via the Audio element. */
+function getAudioDuration(file: File): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    audio.addEventListener('loadedmetadata', () => {
+      const dur = audio.duration;
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(dur) ? dur : 0);
+    });
+    audio.addEventListener('error', () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Cannot read audio duration'));
+    });
+    audio.src = url;
+  });
+}
+
+/**
+ * Search IndexedDB personal songs for one whose songId matches.
+ * Falls back to name matching if songId is not yet populated.
+ */
+async function checkLocalLibraryForSongId(targetSongId: string, targetName: string): Promise<SongEntry | null> {
+  const songs = await loadPersonalSongsFromDb();
+  // Primary: exact songId match
+  const byId = songs.find(s => s.songId && s.songId === targetSongId);
+  if (byId) return byId;
+  // Fallback: name match (for songs stored before songId was added)
+  const byName = songs.find(s => s.name === targetName);
+  return byName ?? null;
 }
 
 /* ── Song data ────────────────────────────────────────────────────────── */
@@ -283,12 +321,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             // Built-in song — guest has it too
             mpManager.sendGuestReady();
           } else {
-            // Custom song — check if guest has it in their local personal songs
-            // Try to find a matching song by songId in personal songs (IndexedDB) or local library
-            loadPersonalSongsFromDb().then(personalSongs => {
-              // For web personal songs we can't compute songId without audio duration,
-              // so we match by name as a fallback. In Electron, songId is populated.
-              const match = personalSongs.find(s => s.name === info.songName);
+            // Custom song — check local library by songId (with name fallback)
+            checkLocalLibraryForSongId(info.songId, info.songName).then(match => {
               if (match) {
                 mpManager.sendGuestReady();
               } else {
@@ -311,13 +345,11 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                 onMultiplayerStart(builtIn.path, builtIn.name, guestSongInfo.difficulty, 'guest', startAt);
               }
             } else {
-              // Custom song — find in guest's personal songs by name
-              loadPersonalSongsFromDb().then(personalSongs => {
-                const match = personalSongs.find(s => s.name === guestSongInfo.songName);
+              // Custom song — find in guest's personal songs by songId (with name fallback)
+              checkLocalLibraryForSongId(guestSongInfo.songId, guestSongInfo.songName).then(match => {
                 if (match?.file) {
                   onMultiplayerStart(match.file, match.name, guestSongInfo.difficulty, 'guest', startAt);
                 } else if (match?.youtubeVideoId) {
-                  // YouTube personal song — guests can't play these without re-downloading
                   setError('Cannot play this custom song — YouTube songs must be added to your library first.');
                 } else {
                   setError('Song not found in your library.');
@@ -1089,12 +1121,24 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       }
       if (!unique.length) return;
 
-      const mapped: SongEntry[] = unique.map((file) => ({
-        id: `personal-${Date.now()}-${Math.random().toString(36).slice(2, 9)}-${file.name}`,
-        name: fileNameToTitle(file.name),
-        source: 'personal' as const,
-        file,
-      }));
+      const mapped: SongEntry[] = await Promise.all(
+        unique.map(async (file) => {
+          let duration = 0;
+          let songId: string | undefined;
+          try {
+            duration = await getAudioDuration(file);
+            songId = computeSongId(file.name, duration);
+          } catch { /* duration/songId stay default */ }
+          return {
+            id: `personal-${Date.now()}-${Math.random().toString(36).slice(2, 9)}-${file.name}`,
+            name: fileNameToTitle(file.name),
+            source: 'personal' as const,
+            file,
+            songId,
+            duration,
+          };
+        })
+      );
       setPersonalSongs((prev) => [...mapped, ...prev]);
       setActiveTab('personal');
       setSelectedSongId(mapped[0].id);
@@ -1136,12 +1180,25 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
     if (!unique.length) return;
 
-    const mapped: SongEntry[] = unique.map((file) => ({
-      id: `personal-${Date.now()}-${Math.random().toString(36).slice(2, 9)}-${file.name}`,
-      name: fileNameToTitle(file.name),
-      source: 'personal' as const,
-      file,
-    }));
+    // Compute songId + duration for each file (for multiplayer matching)
+    const mapped: SongEntry[] = await Promise.all(
+      unique.map(async (file) => {
+        let duration = 0;
+        let songId: string | undefined;
+        try {
+          duration = await getAudioDuration(file);
+          songId = computeSongId(file.name, duration);
+        } catch { /* duration/songId stay default */ }
+        return {
+          id: `personal-${Date.now()}-${Math.random().toString(36).slice(2, 9)}-${file.name}`,
+          name: fileNameToTitle(file.name),
+          source: 'personal' as const,
+          file,
+          songId,
+          duration,
+        };
+      })
+    );
 
     setPersonalSongs((prev) => [...mapped, ...prev]);
     setActiveTab('personal');
