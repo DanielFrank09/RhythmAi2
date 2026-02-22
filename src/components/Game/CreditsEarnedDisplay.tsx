@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { RiCoinsLine } from 'react-icons/ri';
 
 interface Props {
   creditsEarned: number;
@@ -74,7 +75,7 @@ export function CreditsEarnedDisplay({ creditsEarned, onAnimationComplete }: Pro
 
   return (
     <div className="credits-earned-display" aria-live="polite">
-      {showCoinDrop && <div className="credits-earned-display__coin">🪙</div>}
+      {showCoinDrop && <div className="credits-earned-display__coin"><RiCoinsLine className="text-yellow-400" /></div>}
       <div className="credits-earned-display__value">+{displayedCredits} credits</div>
     </div>
   );

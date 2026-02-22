@@ -37,7 +37,7 @@ interface GameOverProps {
   creditsBannerPersistent?: boolean;
 }
 
-export const GameOver = memo<GameOverProps>(({
+const GameOver = memo<GameOverProps>(({
   score, outcome, onRestart, onMainMenu,
   isMultiplayer, opponentScore, opponentFinished,
   gameResult, addCredits, creditsBannerPersistent: _creditsBannerPersistent = true,
@@ -268,3 +268,5 @@ export const GameOver = memo<GameOverProps>(({
 });
 
 GameOver.displayName = 'GameOver';
+
+export { GameOver };

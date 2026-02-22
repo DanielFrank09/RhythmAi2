@@ -1,5 +1,7 @@
 ﻿import React, { useState } from 'react';
 import { ActiveCosmetics } from '../../hooks/useFirestoreProfile';
+import { CiShop } from 'react-icons/ci';
+import { RiCoinsLine } from 'react-icons/ri';
 
 export interface ShopItem {
   id: string;
@@ -106,10 +108,10 @@ export const ShopModal: React.FC<ShopModalProps> = ({
       <div className="flex w-full max-w-[640px] max-h-[85vh] flex-col overflow-hidden rounded-xl bg-slate-900 text-white shadow-2xl border border-slate-700">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-700 bg-slate-800/50 px-6 py-4 shrink-0">
-          <h2 className="text-xl font-bold">🏪 Shop</h2>
+          <h2 className="text-xl font-bold flex items-center gap-2"><CiShop className="text-2xl text-purple-400" /> Shop</h2>
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2 rounded-full bg-slate-950 px-4 py-1.5 font-semibold text-yellow-400 border border-yellow-500/30">
-              <span>🪙</span>
+              <RiCoinsLine className="text-yellow-400 text-lg" />
               <span>{balance.toLocaleString()}</span>
             </div>
             <button
@@ -166,8 +168,8 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   <div className="flex flex-1 flex-col justify-between p-4">
                     <div className="mb-4 flex items-start justify-between gap-2">
                       <h3 className="font-semibold text-slate-100">{item.name}</h3>
-                      <span className={`text-sm font-medium ${item.cost === 0 ? 'text-green-400' : 'text-yellow-400'}`}>
-                        {item.cost === 0 ? 'FREE' : `🪙 ${item.cost}`}
+                      <span className={`text-sm font-medium flex items-center gap-1 ${item.cost === 0 ? 'text-green-400' : 'text-yellow-400'}`}>
+                        {item.cost === 0 ? 'FREE' : <><RiCoinsLine className="text-yellow-400" /> {item.cost}</>}
                       </span>
                     </div>
 
@@ -201,15 +203,15 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             Purchasing...
                           </>
                         ) : (
-                          `Buy 🪙${item.cost}`
+                          <><RiCoinsLine className="text-yellow-400" /> Buy {item.cost}</>
                         )}
                       </button>
                     ) : (
                       <button
                         disabled
-                        className="w-full rounded-md bg-slate-800 py-2 text-sm font-medium text-slate-500 cursor-not-allowed border border-slate-700"
+                        className="w-full rounded-md bg-slate-800 py-2 text-sm font-medium text-slate-500 cursor-not-allowed border border-slate-700 flex items-center justify-center gap-1"
                       >
-                        🔒 {item.cost}
+                        🔒 <RiCoinsLine className="text-slate-500" /> {item.cost}
                       </button>
                     )}
                   </div>

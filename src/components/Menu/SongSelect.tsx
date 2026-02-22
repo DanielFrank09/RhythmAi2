@@ -8,6 +8,7 @@ import { useFirestoreProfile } from '../../hooks/useFirestoreProfile';
 import { getBackgroundSkin } from '../../engine/cosmetics';
 import { AudioEngine } from '../../audio/AudioEngine';
 import { MultiplayerManager, type MultiplayerEvent } from '../../multiplayer/MultiplayerManager';
+import { CiShop } from 'react-icons/ci';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
 type SongTab = 'builtin' | 'personal' | 'youtube' | 'multiplayer';
@@ -1203,9 +1204,9 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               {/* MOBILE: Shop icon button */}
               <button
                 onClick={() => setShowShop((s) => !s)}
-                className="flex h-11 w-11 items-center justify-center rounded-md border border-yellow-500 bg-yellow-500/10 text-base text-yellow-300"
+                className="flex h-11 w-11 items-center justify-center rounded-md border border-purple-500 bg-purple-500/10 text-xl text-purple-300"
                 aria-label="Shop"
-              >🛒</button>
+              ><CiShop /></button>
               {showShop && (
                 <ShopModal
                   isOpen={showShop}
@@ -1281,9 +1282,9 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           <>
             <button
               onClick={() => setShowShop((s) => !s)}
-              className="rounded-md border border-yellow-500 bg-yellow-500/10 px-3 py-1.5 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 hover:text-yellow-200"
+              className="flex items-center gap-2 rounded-md border border-purple-500 bg-purple-500/10 px-3 py-1.5 text-sm font-medium text-purple-300 transition hover:bg-purple-500/20 hover:text-purple-200"
             >
-              🛒 Shop
+              <CiShop className="text-lg" /> Shop
             </button>
             {showShop && (
               <ShopModal

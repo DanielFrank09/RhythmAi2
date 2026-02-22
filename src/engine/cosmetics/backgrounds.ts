@@ -109,11 +109,7 @@ export const BACKGROUND_REGISTRY: Record<string, BackgroundSkin> = {
   bg_default: {
     cssBackground: '#000000',
     canvasDraw: (ctx, w, h, _frame) => {
-      const grad = ctx.createLinearGradient(0, 0, w, h);
-      grad.addColorStop(0, '#1a0533');
-      grad.addColorStop(0.5, '#0a1628');
-      grad.addColorStop(1, '#0a0a0f');
-      ctx.fillStyle = grad;
+      ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, w, h);
     },
   },
