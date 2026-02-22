@@ -9,7 +9,7 @@ import {
   runTransaction
 } from 'firebase/firestore';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { auth, db, signInGuest } from '../firebase';
+import { auth, db, signInGuest, firebaseEnabled } from '../firebase';
 
 export interface ActiveCosmetics {
   background: string;
@@ -40,14 +40,37 @@ const LS_BALANCE = 'credits';
 const LS_OWNED = 'ownedItems';
 const LS_ACTIVE = 'activeCosmetics';
 
+/** Load profile from localStorage (used as fallback and when Firebase is disabled). */
+function loadLocalProfile(): UserProfile {
+  try {
+    const localBalance = parseInt(localStorage.getItem(LS_BALANCE) || '0', 10);
+    const localOwned = JSON.parse(localStorage.getItem(LS_OWNED) || '[]');
+    const localActive = JSON.parse(localStorage.getItem(LS_ACTIVE) || JSON.stringify(DEFAULT_PROFILE.activeCosmetics));
+    return {
+      balance: isNaN(localBalance) ? 0 : localBalance,
+      ownedItems: Array.isArray(localOwned) ? localOwned : [],
+      activeCosmetics: { ...DEFAULT_PROFILE.activeCosmetics, ...localActive }
+    };
+  } catch {
+    return DEFAULT_PROFILE;
+  }
+}
+
 export function useFirestoreProfile() {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
   const [loading, setLoading] = useState(true);
-  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [isOffline, setIsOffline] = useState(!navigator.onLine || !firebaseEnabled);
 
   // 1. Auth & Offline Detection
   useEffect(() => {
+    // If Firebase is not configured at all, load from localStorage immediately.
+    if (!firebaseEnabled || !auth) {
+      setProfile(loadLocalProfile());
+      setLoading(false);
+      return;
+    }
+
     const handleOnline = () => setIsOffline(false);
     const handleOffline = () => setIsOffline(true);
     window.addEventListener('online', handleOnline);
@@ -75,21 +98,8 @@ export function useFirestoreProfile() {
 
   // 2. Load Profile (Firestore or LocalStorage)
   useEffect(() => {
-    if (isOffline || !user) {
-      // Load from LocalStorage
-      try {
-        const localBalance = parseInt(localStorage.getItem(LS_BALANCE) || '0', 10);
-        const localOwned = JSON.parse(localStorage.getItem(LS_OWNED) || '[]');
-        const localActive = JSON.parse(localStorage.getItem(LS_ACTIVE) || JSON.stringify(DEFAULT_PROFILE.activeCosmetics));
-        
-        setProfile({
-          balance: isNaN(localBalance) ? 0 : localBalance,
-          ownedItems: Array.isArray(localOwned) ? localOwned : [],
-          activeCosmetics: { ...DEFAULT_PROFILE.activeCosmetics, ...localActive }
-        });
-      } catch (e) {
-        console.error("Error reading local storage profile", e);
-      }
+    if (!firebaseEnabled || isOffline || !user || !db) {
+      setProfile(loadLocalProfile());
       setLoading(false);
       return;
     }
@@ -137,7 +147,7 @@ export function useFirestoreProfile() {
       return { ...prev, balance: newBalance };
     });
 
-    if (user && !isOffline) {
+    if (user && !isOffline && db) {
       try {
         const docRef = doc(db, 'users', user.uid);
         await updateDoc(docRef, {
@@ -153,7 +163,7 @@ export function useFirestoreProfile() {
     if (profile.ownedItems.includes(itemId)) return true; // Already owned
     if (profile.balance < cost) return false; // Insufficient funds
 
-    if (isOffline || !user) {
+    if (!firebaseEnabled || isOffline || !user || !db) {
       // Local-only purchase
       setProfile(prev => {
         if (prev.balance < cost) return prev;
@@ -202,7 +212,7 @@ export function useFirestoreProfile() {
       return { ...prev, activeCosmetics: newActive };
     });
 
-    if (user && !isOffline) {
+    if (user && !isOffline && db) {
       try {
         const docRef = doc(db, 'users', user.uid);
         await updateDoc(docRef, {
