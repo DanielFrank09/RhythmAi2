@@ -78,73 +78,94 @@ export interface SharePayload {
   notes: Array<{ t: number; l: number; h?: number }>;
 }
 
+/* ── VarInt helpers (used by v3 encoder/decoder) ─────────────────────── */
+function writeVarInt(out: number[], v: number): void {
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+}
+
+function readVarInt(buf: Uint8Array, pos: number): [number, number] {
+  let val = 0, shift = 0;
+  for (;;) {
+    const b = buf[pos++];
+    val |= (b & 0x7f) << shift;
+    shift += 7;
+    if ((b & 0x80) === 0) break;
+  }
+  return [val, pos];
+}
+
 /**
  * Encode a BuiltMapData into a compact binary share code.
- * Format v2: binary-packed notes (4 bytes time, 1 byte flags, 2 bytes optional hold)
- * instead of JSON, yielding ~4-5x smaller codes than v1.
+ *
+ * Format v3 (current): variable-length integers + delta-encoded timestamps
+ * quantised to 10 ms, giving ~2 bytes/note vs v2's 5 bytes/note (~60% smaller).
  *
  * Layout:
- *   [1]  version = 2
- *   [1]  songName byte length (max 255)
- *   [n]  songName UTF-8
- *   [4]  duration (float32 LE)
- *   [4]  note count (uint32 LE)
+ *   [1]       version = 3
+ *   [1]       songName byte length (max 255)
+ *   [n]       songName UTF-8
+ *   [4]       duration float32 LE
+ *   varint    note count
  *   per note:
- *     [4]  time ms (uint32 LE)
- *     [1]  lane (low 4 bits) | hasHold flag (bit 4)
- *     [2?] hold duration ms (uint16 LE, only present if hasHold)
- *   [2]  speedMap point count (uint16 LE)
+ *     varint  delta from previous note in 10 ms units
+ *     [1]     bits 0-2 = lane, bit 3 = hasHold
+ *     varint? hold duration in 10 ms units (only if hasHold)
+ *   varint    speedMap point count
  *   per speed point:
- *     [4]  time ms (uint32 LE)
- *     [2]  multiplier * 1000 (uint16 LE)
+ *     varint  absolute time in 10 ms units
+ *     varint  multiplier * 1000
  */
 export function encodeShareCode(map: Pick<BuiltMapData, 'songName' | 'duration' | 'notes' | 'speedMap'>): string {
   const nameBytes = new TextEncoder().encode(map.songName.slice(0, 255));
   const sortedNotes = [...map.notes].sort((a, b) => a.time - b.time);
   const speedPoints = (map as BuiltMapData).speedMap ?? [];
 
-  // Pre-calculate size
-  let noteBytes = 0;
+  const out: number[] = [];
+
+  out.push(3); // version
+  out.push(nameBytes.length);
+  for (const b of nameBytes) out.push(b);
+
+  // duration as float32 LE
+  const tmp = new Uint8Array(4);
+  new DataView(tmp.buffer).setFloat32(0, map.duration, true);
+  for (const b of tmp) out.push(b);
+
+  writeVarInt(out, sortedNotes.length);
+
+  let prevTime10 = 0;
   for (const n of sortedNotes) {
-    noteBytes += 5; // time(4) + flags(1)
-    if (n.holdDuration && n.holdDuration > 0) noteBytes += 2;
-  }
-  const totalBytes = 1 + 1 + nameBytes.length + 4 + 4 + noteBytes + 2 + speedPoints.length * 6;
-
-  const buf = new Uint8Array(totalBytes);
-  const view = new DataView(buf.buffer);
-  let pos = 0;
-
-  buf[pos++] = 2; // version
-  buf[pos++] = nameBytes.length;
-  buf.set(nameBytes, pos); pos += nameBytes.length;
-  view.setFloat32(pos, map.duration, true); pos += 4;
-  view.setUint32(pos, sortedNotes.length, true); pos += 4;
-
-  for (const n of sortedNotes) {
+    const time10 = Math.round(n.time * 100); // seconds → 10 ms units
+    const delta = time10 - prevTime10;
+    prevTime10 = time10;
+    writeVarInt(out, delta);
     const hasHold = n.holdDuration && n.holdDuration > 0 ? 1 : 0;
-    view.setUint32(pos, Math.round(n.time * 1000), true); pos += 4;
-    buf[pos++] = (n.lane & 0x0f) | (hasHold << 4);
+    out.push((n.lane & 0x07) | (hasHold << 3));
     if (hasHold) {
-      view.setUint16(pos, Math.min(65535, Math.round(n.holdDuration! * 1000)), true); pos += 2;
+      writeVarInt(out, Math.max(1, Math.round(n.holdDuration! * 100)));
     }
   }
 
-  view.setUint16(pos, speedPoints.length, true); pos += 2;
+  writeVarInt(out, speedPoints.length);
   for (const sp of speedPoints) {
-    view.setUint32(pos, Math.round(sp.time * 1000), true); pos += 4;
-    view.setUint16(pos, Math.round(sp.multiplier * 1000), true); pos += 2;
+    writeVarInt(out, Math.round(sp.time * 100));
+    writeVarInt(out, Math.round(sp.multiplier * 1000));
   }
 
+  const buf = new Uint8Array(out);
   let binary = '';
-  for (let i = 0; i < buf.length; i++) binary += String.fromCharCode(buf[i]);
-  // base64url (no padding, URL-safe chars)
-  return 'RHM2:' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  for (const b of buf) binary += String.fromCharCode(b);
+  return 'RHM3:' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 /**
  * Decode a share code back into map metadata + notes.
- * Supports both v2 (binary) and legacy v1 (base64-JSON) codes.
+ * Supports v1 (base64-JSON), v2 (binary fixed-width), and v3 (binary varint delta).
  * Returns null if the code is invalid.
  */
 export function decodeShareCode(code: string): { songName: string; duration: number; notes: BeatmapNote[]; speedMap?: Array<{ time: number; multiplier: number }> } | null {
@@ -171,7 +192,7 @@ export function decodeShareCode(code: string): { songName: string; duration: num
       return { songName: payload.songName || 'Imported Map', duration: payload.duration || 0, notes };
     }
 
-    // ── v2 binary (RHM2:) ────────────────────────────────────────────────
+    // ── v2 binary fixed-width (RHM2:) ────────────────────────────────────
     if (trimmed.startsWith('RHM2:')) {
       const b64 = trimmed.slice(5).replace(/-/g, '+').replace(/_/g, '/');
       const raw = atob(b64);
@@ -216,6 +237,63 @@ export function decodeShareCode(code: string): { songName: string; duration: num
           const m = view.getUint16(pos, true) / 1000; pos += 2;
           speedMap.push({ time: t, multiplier: m });
         }
+      }
+
+      return { songName: songName || 'Imported Map', duration, notes, speedMap: speedMap.length ? speedMap : undefined };
+    }
+
+    // ── v3 varint delta (RHM3:) ──────────────────────────────────────────
+    if (trimmed.startsWith('RHM3:')) {
+      const b64 = trimmed.slice(5).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(b64);
+      const buf = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) buf[i] = raw.charCodeAt(i);
+      let pos = 0;
+
+      const version = buf[pos++];
+      if (version !== 3) return null;
+
+      const nameLen = buf[pos++];
+      const songName = new TextDecoder().decode(buf.slice(pos, pos + nameLen));
+      pos += nameLen;
+
+      const view = new DataView(buf.buffer);
+      const duration = view.getFloat32(pos, true); pos += 4;
+
+      let noteCount: number;
+      [noteCount, pos] = readVarInt(buf, pos);
+
+      const notes: BeatmapNote[] = [];
+      let prevTime10 = 0;
+      for (let i = 0; i < noteCount; i++) {
+        let delta: number;
+        [delta, pos] = readVarInt(buf, pos);
+        prevTime10 += delta;
+        const flagByte = buf[pos++];
+        const lane = flagByte & 0x07;
+        const hasHold = (flagByte >> 3) & 1;
+        let holdDuration: number | undefined;
+        if (hasHold) {
+          let hold10: number;
+          [hold10, pos] = readVarInt(buf, pos);
+          holdDuration = hold10 / 100;
+        }
+        const note: BeatmapNote = { time: prevTime10 / 100, lane };
+        if (holdDuration && holdDuration > 0) {
+          note.holdDuration = holdDuration;
+          note.holdType = holdDuration <= 0.3 ? 'short' : holdDuration <= 0.8 ? 'medium' : 'long';
+        }
+        notes.push(note);
+      }
+
+      const speedMap: Array<{ time: number; multiplier: number }> = [];
+      let speedCount: number;
+      [speedCount, pos] = readVarInt(buf, pos);
+      for (let i = 0; i < speedCount; i++) {
+        let t10: number, m1000: number;
+        [t10, pos] = readVarInt(buf, pos);
+        [m1000, pos] = readVarInt(buf, pos);
+        speedMap.push({ time: t10 / 100, multiplier: m1000 / 1000 });
       }
 
       return { songName: songName || 'Imported Map', duration, notes, speedMap: speedMap.length ? speedMap : undefined };
