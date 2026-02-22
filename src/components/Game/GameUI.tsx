@@ -32,7 +32,6 @@ interface GameUIProps {
   activeMultiplier?: number;
   isMultiplayer?: boolean;
   opponentScore?: PlayerScore | null;
-  myScore?: number;
 }
 
 const HEALTH_BAR_STYLES: Record<GameUIProps['healthBarColor'], { color: string; shadow: string }> = {
@@ -58,10 +57,16 @@ const HEALTH_BAR_STYLES: Record<GameUIProps['healthBarColor'], { color: string; 
   },
 };
 
-export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, healthBarColor, musicVolume, leaderboardRuns, onMusicVolumeChange, activeMultiplier = 1, isMultiplayer = false, opponentScore = null, myScore = 0 }) => {
+export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment, judgmentKey, lastPoints, lastMultiplier, songName, healthBarColor, musicVolume, leaderboardRuns, onMusicVolumeChange, activeMultiplier = 1, isMultiplayer = false, opponentScore = null }) => {
   const isSlava = songName.toLowerCase().includes('tel_aviv') || songName.toLowerCase().includes('slava');
   const clampedHealth = Math.max(0, Math.min(1, health));
   const barStyle = HEALTH_BAR_STYLES[healthBarColor];
+
+  const myScoreNum = score.score;
+  const oppScoreNum = opponentScore?.score ?? 0;
+  const ahead = myScoreNum >= oppScoreNum;
+  const diff = Math.abs(myScoreNum - oppScoreNum);
+
   return (
     <div className="game__ui">
       <div className="health-bar" aria-label="Health bar">
@@ -100,6 +105,23 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
         points={lastPoints} 
         multiplier={lastMultiplier} 
       />
+      {/* Multiplayer VS panel — shown above leaderboard on the left */}
+      {isMultiplayer && (
+        <div className="mp-hud" style={{ left: '8px', right: 'auto', top: '12%', transform: 'none' }}>
+          <div className="mp-hud__title">VS Opponent</div>
+          {opponentScore ? (
+            <>
+              <div className="mp-hud__opp-score">{opponentScore.score.toLocaleString()}</div>
+              <div className="mp-hud__opp-combo">{opponentScore.combo}x combo &middot; {opponentScore.accuracy.toFixed(1)}%</div>
+              <div className={`mp-hud__diff ${ahead ? 'mp-hud__diff--ahead' : 'mp-hud__diff--behind'}`}>
+                {ahead ? '+' : '-'}{diff.toLocaleString()}
+              </div>
+            </>
+          ) : (
+            <div className="mp-hud__opp-combo">Connecting...</div>
+          )}
+        </div>
+      )}
       <div className="map-leaderboard">
         <div className="map-leaderboard__title">Leaderboard</div>
         {leaderboardRuns.length === 0 ? (
@@ -116,25 +138,6 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
           </div>
         )}
       </div>
-
-      {/* Multiplayer VS panel — shown next to leaderboard */}
-      {isMultiplayer && (
-        <div className="mp-vs-panel">
-          <div className="mp-vs-panel__title">VS Opponent</div>
-          {opponentScore ? (
-            <>
-              <div className="mp-vs-panel__score">{opponentScore.score.toLocaleString()}</div>
-              <div className="mp-vs-panel__stat">{opponentScore.accuracy.toFixed(1)}% acc</div>
-              <div className="mp-vs-panel__stat">{opponentScore.combo}x combo</div>
-              <div className={`mp-vs-panel__diff ${myScore >= opponentScore.score ? 'mp-vs-panel__diff--ahead' : 'mp-vs-panel__diff--behind'}`}>
-                {myScore >= opponentScore.score ? '+' : '-'}{Math.abs(myScore - opponentScore.score).toLocaleString()}
-              </div>
-            </>
-          ) : (
-            <div className="mp-vs-panel__waiting">Connecting...</div>
-          )}
-        </div>
-      )}
       <ProgressBar progress={progress} />
       
       <div className="game-volume-controls">

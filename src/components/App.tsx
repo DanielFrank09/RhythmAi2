@@ -10,7 +10,7 @@ import { Settings } from './Menu/Settings';
 import { GameUI } from './Game/GameUI';
 import { GameOver } from './Game/GameOver';
 import { MapBuilder, loadBuilderMaps, type BuiltMapData } from './Menu/MapBuilder';
-import { MultiplayerManager, type PlayerScore } from '../multiplayer/MultiplayerManager';
+import { MultiplayerManager, type PlayerScore, type MultiplayerEvent } from '../multiplayer/MultiplayerManager';
 import '../styles/global.css';
 import '../styles/components.css';
 
@@ -230,12 +230,6 @@ export function App() {
     }
   });
 
-  // ── Multiplayer state ──────────────────────────────────────────────────
-  const mpManagerRef = useRef<MultiplayerManager>(new MultiplayerManager());
-  const [isMultiplayer, setIsMultiplayer] = useState(false);
-  const isMultiplayerRef = useRef(false);
-  const [opponentScore, setOpponentScore] = useState<PlayerScore | null>(null);
-
   const scoreRef = useRef<ScoreState>(score);
   const progressRef = useRef<number>(0);
   const healthRef = useRef<number>(1);
@@ -252,6 +246,29 @@ export function App() {
   const lastDrainTickAtRef = useRef<number | null>(null);
   const nearTrackEndAtRef = useRef<number | null>(null);
   const audioEndedUnsubscribeRef = useRef<(() => void) | null>(null);
+
+  // ── Multiplayer state ──────────────────────────────────────────────────
+  const mpManagerRef = useRef<MultiplayerManager>(new MultiplayerManager());
+  const [isMultiplayer, setIsMultiplayer] = useState(false);
+  const [opponentScore, setOpponentScore] = useState<PlayerScore | null>(null);
+  const [opponentFinished, setOpponentFinished] = useState(false);
+  const [opponentFinalScore, setOpponentFinalScore] = useState<PlayerScore | null>(null);
+  const mpRoleRef = useRef<'host' | 'guest'>('host');
+
+  // Subscribe to multiplayer events
+  useEffect(() => {
+    const mgr = mpManagerRef.current;
+    const unsub = mgr.on((event: MultiplayerEvent) => {
+      if (event.kind === 'opponent-score') {
+        setOpponentScore({ ...event.data });
+      }
+      if (event.kind === 'opponent-finished') {
+        setOpponentFinished(true);
+        setOpponentFinalScore({ ...event.data });
+      }
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('songBestRecords', JSON.stringify(songBestRecords));
@@ -352,16 +369,6 @@ export function App() {
       const copy = { ...score, judgments: { ...score.judgments } };
       scoreRef.current = copy;
       setScore(copy);
-      // Multiplayer: send final score to opponent
-      if (isMultiplayerRef.current && mpManagerRef.current) {
-        mpManagerRef.current.finishGame({
-          score: copy.score,
-          combo: copy.combo,
-          maxCombo: copy.maxCombo,
-          accuracy: copy.accuracy,
-          judgments: { ...copy.judgments },
-        });
-      }
       const isBuilderTest = isBuilderTestRef.current;
       const isLoss = gameOutcomeRef.current === 'lose';
       const meta = currentSongMetaRef.current;
@@ -416,6 +423,19 @@ export function App() {
         });
       }
       setIsPaused(false);
+      // Send final score to multiplayer opponent
+      try {
+        const mgr = mpManagerRef.current;
+        if (mgr.isConnected()) {
+          mgr.finishGame({
+            score: copy.score,
+            combo: copy.combo,
+            maxCombo: copy.maxCombo,
+            accuracy: copy.accuracy,
+            judgments: { ...copy.judgments },
+          });
+        }
+      } catch { /* non-fatal */ }
       setAppState(isBuilderTest ? 'builder-test-complete' : 'game-over');
       if (isBuilderTest) {
         audioEngineRef.current?.stop();
@@ -477,20 +497,19 @@ export function App() {
         const s = scoreRef.current;
         setScore({ ...s, judgments: { ...s.judgments } });
 
-        // Multiplayer: sync our score to the opponent periodically
-        // (mpManager.startScoreSync handles the interval, we just update the latest)
-        if (isMultiplayerRef.current && mpManagerRef.current) {
-          mpManagerRef.current.updateScore({
-            score: s.score,
-            combo: s.combo,
-            maxCombo: s.maxCombo,
-            accuracy: s.accuracy,
-            judgments: { ...s.judgments },
-          });
-          // Read latest opponent score
-          const oppScore = mpManagerRef.current.getOpponentScore();
-          if (oppScore) setOpponentScore(oppScore);
-        }
+        // Sync score to multiplayer opponent
+        try {
+          const mgr = mpManagerRef.current;
+          if (mgr.isConnected() && mgr.getState() === 'playing') {
+            mgr.updateScore({
+              score: s.score,
+              combo: s.combo,
+              maxCombo: s.maxCombo,
+              accuracy: s.accuracy,
+              judgments: { ...s.judgments },
+            });
+          }
+        } catch { /* non-fatal */ }
 
         if (engine && engine.getState() === GameState.PLAYING && duration > 0 && currentTime >= duration - TRACK_END_EPSILON_SECONDS) {
           if (nearTrackEndAtRef.current === null) {
@@ -560,35 +579,8 @@ export function App() {
       gameEngineRef.current?.dispose();
       void audioEngineRef.current?.dispose();
       removeBackgroundVideo();
-      mpManagerRef.current?.cleanup();
     };
   }, [clearAudioEndedListener, stopUIUpdates]);
-
-  // ── Multiplayer event listener ────────────────────────────────────────
-  useEffect(() => {
-    const mp = mpManagerRef.current;
-    if (!mp) return;
-    const unsub = mp.on((event) => {
-      if (event.kind === 'opponent-score') {
-        setOpponentScore(event.data);
-      }
-      if (event.kind === 'opponent-finished') {
-        setOpponentScore(event.data);
-      }
-      if (event.kind === 'opponent-disconnected') {
-        // Opponent left during game — treat as their forfeit
-      }
-    });
-    return unsub;
-  }, []);
-
-  // Callback: mark next game as multiplayer + start score sync
-  const handleMpGameStart = useCallback(() => {
-    isMultiplayerRef.current = true;
-    setIsMultiplayer(true);
-    setOpponentScore(null);
-    mpManagerRef.current?.startScoreSync();
-  }, []);
 
   useEffect(() => {
     if (appState !== 'playing') return;
@@ -1091,14 +1083,44 @@ export function App() {
     isBuilderTestRef.current = false;
     setBuilderTestMap(null);
     removeBackgroundVideo();
-    // Clean up multiplayer
-    isMultiplayerRef.current = false;
-    setIsMultiplayer(false);
-    setOpponentScore(null);
-    mpManagerRef.current?.cleanup();
     setAppState('menu');
     setActiveMultiplier(1);
   }, [clearAudioEndedListener, stopUIUpdates]);
+
+  // ── Multiplayer: start game for both host and guest ────────────────────
+  const handleMultiplayerStart = useCallback(async (
+    songPath: string,
+    songName: string,
+    difficulty: Difficulty,
+    role: 'host' | 'guest',
+  ) => {
+    try {
+      setIsMultiplayer(true);
+      setOpponentScore(null);
+      setOpponentFinished(false);
+      setOpponentFinalScore(null);
+      mpRoleRef.current = role;
+
+      // Fetch the built-in song file
+      const response = await fetch(songPath);
+      if (!response.ok) throw new Error(`Failed to load song: ${songPath}`);
+      const blob = await response.blob();
+      const file = new File([blob], songPath.split('/').pop() ?? 'song.mp3', { type: blob.type || 'audio/mpeg' });
+
+      const songId = `mp-${role}-${Date.now()}`;
+
+      // Start the game via the normal handler
+      await handleStartGame(file, difficulty, songId, songName);
+
+      // Begin score sync
+      mpManagerRef.current.startScoreSync();
+    } catch (err) {
+      console.error('Multiplayer start failed:', err);
+      alert(`Multiplayer start failed: ${(err as Error).message}`);
+      setIsMultiplayer(false);
+      setAppState('menu');
+    }
+  }, [handleStartGame]);
 
   const handleFPSChange = useCallback((fps: TargetFPS) => {
     setCurrentFPS(fps);
@@ -1411,7 +1433,6 @@ export function App() {
             activeMultiplier={activeMultiplier}
             isMultiplayer={isMultiplayer}
             opponentScore={opponentScore}
-            myScore={score.score}
           />
         )}
         {appState === 'playing' && isPaused && (
@@ -1421,7 +1442,22 @@ export function App() {
           </div>
         )}
         {appState === 'game-over' && (
-          <GameOver score={score} outcome={gameOutcome} onRestart={handleRestart} onMainMenu={handleMainMenu} isMultiplayer={isMultiplayer} opponentScore={opponentScore} />
+          <GameOver
+            score={score}
+            outcome={gameOutcome}
+            onRestart={handleRestart}
+            onMainMenu={() => {
+              // Clean up multiplayer state when going to menu
+              setIsMultiplayer(false);
+              setOpponentScore(null);
+              setOpponentFinished(false);
+              setOpponentFinalScore(null);
+              handleMainMenu();
+            }}
+            isMultiplayer={isMultiplayer}
+            opponentScore={opponentFinalScore}
+            opponentFinished={opponentFinished}
+          />
         )}
       </div>
 
@@ -1437,7 +1473,7 @@ export function App() {
           onOpenSettings={handleOpenSettings}
           onOpenBuilder={handleOpenBuilder}
           mpManager={mpManagerRef.current}
-          onMpGameStart={handleMpGameStart}
+          onMultiplayerStart={handleMultiplayerStart}
         />
       )}
 

@@ -10,35 +10,94 @@ interface GameOverProps {
   onMainMenu: () => void;
   isMultiplayer?: boolean;
   opponentScore?: PlayerScore | null;
+  opponentFinished?: boolean;
 }
 
-export const GameOver = memo<GameOverProps>(({ score, outcome, onRestart, onMainMenu, isMultiplayer = false, opponentScore = null }) => {
+export const GameOver = memo<GameOverProps>(({
+  score, outcome, onRestart, onMainMenu,
+  isMultiplayer, opponentScore, opponentFinished,
+}) => {
   const totalNotes = score.judgments.perfect + score.judgments.good + score.judgments.miss;
   const hitRate = totalNotes > 0
     ? ((score.judgments.perfect + score.judgments.good) / totalNotes) * 100
     : 0;
 
-  // Multiplayer verdict
-  let mpVerdict: 'win' | 'lose' | 'tie' | null = null;
-  if (isMultiplayer && opponentScore) {
-    if (score.score > opponentScore.score) mpVerdict = 'win';
-    else if (score.score < opponentScore.score) mpVerdict = 'lose';
-    else if (score.accuracy > opponentScore.accuracy) mpVerdict = 'win';
-    else if (score.accuracy < opponentScore.accuracy) mpVerdict = 'lose';
-    else mpVerdict = 'tie';
+  /* ── Multiplayer verdict ── */
+  const mpVerdict = (() => {
+    if (!isMultiplayer || !opponentScore) return null;
+    if (score.score > opponentScore.score) return 'win';
+    if (score.score < opponentScore.score) return 'lose';
+    // Tie-break on accuracy
+    if (score.accuracy > opponentScore.accuracy) return 'win';
+    if (score.accuracy < opponentScore.accuracy) return 'lose';
+    return 'tie';
+  })();
+
+  /* ── Multiplayer game-over screen ── */
+  if (isMultiplayer) {
+    return (
+      <div className="mp-results">
+        {!opponentFinished ? (
+          <div className="mp-results__card-waiting">
+            <h2>Waiting for opponent to finish...</h2>
+            <div className="mp-results__card-score">{score.score.toLocaleString()}</div>
+            <div className="mp-results__card-stat">Accuracy: {score.accuracy.toFixed(2)}%</div>
+          </div>
+        ) : (
+          <>
+            <div className={`mp-results__verdict mp-results__verdict--${mpVerdict}`}>
+              {mpVerdict === 'win' ? '🏆 Victory!' : mpVerdict === 'lose' ? '💀 Defeat' : '🤝 Tie'}
+            </div>
+
+            <div className="mp-results__cards">
+              {/* You */}
+              <div className={`mp-results__card ${mpVerdict === 'win' ? 'mp-results__card--winner' : ''}`}>
+                <div className="mp-results__card-title">You</div>
+                <div className="mp-results__card-score">{score.score.toLocaleString()}</div>
+                <div className="mp-results__card-stat">Accuracy: {score.accuracy.toFixed(2)}%</div>
+                <div className="mp-results__card-stat">Max Combo: {score.maxCombo}x</div>
+                <div className="mp-results__card-stat" style={{ color: 'var(--color-perfect)' }}>
+                  Perfect: {score.judgments.perfect}
+                </div>
+                <div className="mp-results__card-stat" style={{ color: 'var(--color-good)' }}>
+                  Good: {score.judgments.good}
+                </div>
+                <div className="mp-results__card-stat" style={{ color: 'var(--color-miss)' }}>
+                  Miss: {score.judgments.miss}
+                </div>
+              </div>
+
+              {/* Opponent */}
+              <div className={`mp-results__card ${mpVerdict === 'lose' ? 'mp-results__card--winner' : ''}`}>
+                <div className="mp-results__card-title">Opponent</div>
+                <div className="mp-results__card-score">{opponentScore!.score.toLocaleString()}</div>
+                <div className="mp-results__card-stat">Accuracy: {opponentScore!.accuracy.toFixed(2)}%</div>
+                <div className="mp-results__card-stat">Max Combo: {opponentScore!.maxCombo}x</div>
+                <div className="mp-results__card-stat" style={{ color: 'var(--color-perfect)' }}>
+                  Perfect: {opponentScore!.judgments.perfect}
+                </div>
+                <div className="mp-results__card-stat" style={{ color: 'var(--color-good)' }}>
+                  Good: {opponentScore!.judgments.good}
+                </div>
+                <div className="mp-results__card-stat" style={{ color: 'var(--color-miss)' }}>
+                  Miss: {opponentScore!.judgments.miss}
+                </div>
+              </div>
+            </div>
+
+            <div className="mp-results__actions">
+              <button className="btn" onClick={onMainMenu}>Return to Menu</button>
+            </div>
+          </>
+        )}
+      </div>
+    );
   }
 
-  const mpTitle = mpVerdict === 'win' ? 'YOU WIN!' : mpVerdict === 'lose' ? 'YOU LOSE!' : mpVerdict === 'tie' ? "IT'S A TIE!" : null;
-  const mpColor = mpVerdict === 'win' ? '#22c55e' : mpVerdict === 'lose' ? '#ef4444' : '#facc15';
-
-  // Title to display
-  const displayTitle = isMultiplayer && mpTitle
-    ? mpTitle
-    : outcome === 'lose' ? 'Lose' : 'Game Complete!';
-
+  /* ── Solo game-over screen ── */
   return (
     <div className="game-over">
-      <h1 className="game-over__title" style={isMultiplayer && mpTitle ? { color: mpColor, textShadow: `0 0 20px ${mpColor}55` } : undefined}>{displayTitle}</h1>
+      <h1 className="game-over__title">{outcome === 'lose' ? 'Lose' : 'Game Complete!'}</h1>
 
       <RankDisplay accuracy={score.accuracy} />
 
@@ -84,31 +143,6 @@ export const GameOver = memo<GameOverProps>(({ score, outcome, onRestart, onMain
           </span>
         </div>
       </div>
-
-      {/* Multiplayer comparison */}
-      {isMultiplayer && opponentScore && (
-        <div className="game-over__mp-comparison">
-          <div className="game-over__mp-comparison-title">VS Opponent</div>
-          <div className="game-over__mp-row">
-            <span>Score</span>
-            <span style={{ color: score.score >= opponentScore.score ? '#22c55e' : '#ef4444' }}>{score.score.toLocaleString()}</span>
-            <span>vs</span>
-            <span style={{ color: opponentScore.score >= score.score ? '#22c55e' : '#ef4444' }}>{opponentScore.score.toLocaleString()}</span>
-          </div>
-          <div className="game-over__mp-row">
-            <span>Accuracy</span>
-            <span style={{ color: score.accuracy >= opponentScore.accuracy ? '#22c55e' : '#ef4444' }}>{score.accuracy.toFixed(2)}%</span>
-            <span>vs</span>
-            <span style={{ color: opponentScore.accuracy >= score.accuracy ? '#22c55e' : '#ef4444' }}>{opponentScore.accuracy.toFixed(2)}%</span>
-          </div>
-          <div className="game-over__mp-row">
-            <span>Max Combo</span>
-            <span style={{ color: score.maxCombo >= opponentScore.maxCombo ? '#22c55e' : '#ef4444' }}>{score.maxCombo}x</span>
-            <span>vs</span>
-            <span style={{ color: opponentScore.maxCombo >= score.maxCombo ? '#22c55e' : '#ef4444' }}>{opponentScore.maxCombo}x</span>
-          </div>
-        </div>
-      )}
 
       <div className="game-over__actions">
         <button className="btn btn-success" onClick={onRestart}>
