@@ -1002,7 +1002,22 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     const mediaFiles = files.filter((file) => file.type.startsWith('audio/') || file.type.startsWith('video/'));
     if (!mediaFiles.length) return;
 
-    const mapped: SongEntry[] = mediaFiles.map((file) => ({
+    // Check for duplicates by matching filename against existing personal song files
+    const dupes = mediaFiles.filter((file) =>
+      personalSongs.some((s) => s.file?.name === file.name)
+    );
+    const unique = mediaFiles.filter((file) =>
+      !personalSongs.some((s) => s.file?.name === file.name)
+    );
+
+    if (dupes.length > 0) {
+      const dupeNames = dupes.map((f) => `"${fileNameToTitle(f.name)}"`).join(', ');
+      alert(`You already have ${dupeNames} in your personal songs.`);
+    }
+
+    if (!unique.length) return;
+
+    const mapped: SongEntry[] = unique.map((file) => ({
       id: `personal-${Date.now()}-${Math.random().toString(36).slice(2, 9)}-${file.name}`,
       name: fileNameToTitle(file.name),
       source: 'personal' as const,
@@ -1013,7 +1028,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     setActiveTab('personal');
     setSelectedSongId(mapped[0].id);
     setSelectedDifficulty(null);
-  }, []);
+  }, [personalSongs]);
 
   const handleUploadFiles = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
