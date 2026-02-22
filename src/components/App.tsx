@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, lazy, Suspense } from 'react';
 import { AudioEngine } from '../audio/AudioEngine';
 import { YouTubeAudioEngine } from '../audio/YouTubeAudioEngine';
 import { AudioEngineEvent } from '../audio/types';
@@ -6,15 +6,18 @@ import { BeatmapGenerator, type Difficulty, type GeneratedBeatmap, type BeatmapN
 import { GameEngine, GameEvent, GameState, TargetFPS, type ScoreState, HitJudgment } from '../engine/GameEngine';
 import { getRank } from '../engine/RankSystem';
 import { SongSelect } from './Menu/SongSelect';
-import { Settings } from './Menu/Settings';
-import { GameUI } from './Game/GameUI';
-import { GameOver } from './Game/GameOver';
-import { MapBuilder, loadBuilderMaps, type BuiltMapData } from './Menu/MapBuilder';
+import { loadBuilderMaps, type BuiltMapData } from './Menu/builderStorage';
 import { MultiplayerManager, type PlayerScore, type MultiplayerEvent } from '../multiplayer/MultiplayerManager';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { TouchLaneOverlay } from './Game/TouchLaneOverlay';
 import '../styles/global.css';
 import '../styles/components.css';
+
+// Lazy-loaded components (not needed on initial render)
+const Settings = lazy(() => import('./Menu/Settings').then(m => ({ default: m.Settings })));
+const GameUI = lazy(() => import('./Game/GameUI').then(m => ({ default: m.GameUI })));
+const GameOver = lazy(() => import('./Game/GameOver').then(m => ({ default: m.GameOver })));
+const MapBuilder = lazy(() => import('./Menu/MapBuilder').then(m => ({ default: m.MapBuilder })));
 
 type AppState = 'menu' | 'loading' | 'playing' | 'game-over' | 'builder' | 'builder-test-complete';
 type GameOutcome = 'win' | 'lose';
@@ -1424,23 +1427,25 @@ export function App() {
           <TouchLaneOverlay engineRef={gameEngineRef} />
         )}
         {appState === 'playing' && (
-          <GameUI
-            score={score}
-            progress={progress}
-            health={health}
-            lastJudgment={lastJudgment}
-            judgmentKey={judgmentKey}
-            lastPoints={lastPoints}
-            lastMultiplier={lastMultiplier}
-            songName={currentSongName}
-            healthBarColor={healthBarColor}
-            musicVolume={musicVolume}
-            leaderboardRuns={leaderboardRuns}
-            onMusicVolumeChange={handleMusicVolumeChange}
-            activeMultiplier={activeMultiplier}
-            isMultiplayer={isMultiplayer}
-            opponentScore={opponentScore}
-          />
+          <Suspense fallback={null}>
+            <GameUI
+              score={score}
+              progress={progress}
+              health={health}
+              lastJudgment={lastJudgment}
+              judgmentKey={judgmentKey}
+              lastPoints={lastPoints}
+              lastMultiplier={lastMultiplier}
+              songName={currentSongName}
+              healthBarColor={healthBarColor}
+              musicVolume={musicVolume}
+              leaderboardRuns={leaderboardRuns}
+              onMusicVolumeChange={handleMusicVolumeChange}
+              activeMultiplier={activeMultiplier}
+              isMultiplayer={isMultiplayer}
+              opponentScore={opponentScore}
+            />
+          </Suspense>
         )}
         {appState === 'playing' && isPaused && (
           <div className="pause-menu-actions">
@@ -1449,22 +1454,24 @@ export function App() {
           </div>
         )}
         {appState === 'game-over' && (
-          <GameOver
-            score={score}
-            outcome={gameOutcome}
-            onRestart={handleRestart}
-            onMainMenu={() => {
-              // Clean up multiplayer state when going to menu
-              setIsMultiplayer(false);
-              setOpponentScore(null);
-              setOpponentFinished(false);
-              setOpponentFinalScore(null);
-              handleMainMenu();
-            }}
-            isMultiplayer={isMultiplayer}
-            opponentScore={opponentFinalScore}
-            opponentFinished={opponentFinished}
-          />
+          <Suspense fallback={null}>
+            <GameOver
+              score={score}
+              outcome={gameOutcome}
+              onRestart={handleRestart}
+              onMainMenu={() => {
+                // Clean up multiplayer state when going to menu
+                setIsMultiplayer(false);
+                setOpponentScore(null);
+                setOpponentFinished(false);
+                setOpponentFinalScore(null);
+                handleMainMenu();
+              }}
+              isMultiplayer={isMultiplayer}
+              opponentScore={opponentFinalScore}
+              opponentFinished={opponentFinished}
+            />
+          </Suspense>
         )}
       </div>
 
@@ -1495,36 +1502,40 @@ export function App() {
       )}
 
       {showSettings && (
-        <Settings
-          currentFPS={currentFPS}
-          onFPSChange={handleFPSChange}
-          keyBindings={keyBindings}
-          onKeyBindingsChange={handleKeyBindingsChange}
-          musicVolume={musicVolume}
-          onMusicVolumeChange={handleMusicVolumeChange}
-          sfxVolume={sfxVolume}
-          onSfxVolumeChange={handleSfxVolumeChange}
-          missDipEnabled={missDipEnabled}
-          onMissDipEnabledChange={handleMissDipEnabledChange}
-          ghostKeyEnabled={ghostKeyEnabled}
-          onGhostKeyEnabledChange={handleGhostKeyEnabledChange}
-          backtickRetryEnabled={backtickRetryEnabled}
-          onBacktickRetryChange={handleBacktickRetryChange}
-          healthBarColor={healthBarColor}
-          onHealthBarColorChange={handleHealthBarColorChange}
-          menuLightMode={menuLightMode}
-          onMenuLightModeChange={handleMenuLightModeChange}
-          onClose={handleCloseSettings}
-        />
+        <Suspense fallback={null}>
+          <Settings
+            currentFPS={currentFPS}
+            onFPSChange={handleFPSChange}
+            keyBindings={keyBindings}
+            onKeyBindingsChange={handleKeyBindingsChange}
+            musicVolume={musicVolume}
+            onMusicVolumeChange={handleMusicVolumeChange}
+            sfxVolume={sfxVolume}
+            onSfxVolumeChange={handleSfxVolumeChange}
+            missDipEnabled={missDipEnabled}
+            onMissDipEnabledChange={handleMissDipEnabledChange}
+            ghostKeyEnabled={ghostKeyEnabled}
+            onGhostKeyEnabledChange={handleGhostKeyEnabledChange}
+            backtickRetryEnabled={backtickRetryEnabled}
+            onBacktickRetryChange={handleBacktickRetryChange}
+            healthBarColor={healthBarColor}
+            onHealthBarColorChange={handleHealthBarColorChange}
+            menuLightMode={menuLightMode}
+            onMenuLightModeChange={handleMenuLightModeChange}
+            onClose={handleCloseSettings}
+          />
+        </Suspense>
       )}
 
       {appState === 'builder' && (
-        <MapBuilder
-          onClose={handleCloseBuilder}
-          onFinish={handleFinishBuiltMap}
-          onTest={handleTestBuiltMap}
-          editingMap={editingBuiltMap}
-        />
+        <Suspense fallback={<div className="menu"><div className="loading"><div className="loading__spinner" /></div></div>}>
+          <MapBuilder
+            onClose={handleCloseBuilder}
+            onFinish={handleFinishBuiltMap}
+            onTest={handleTestBuiltMap}
+            editingMap={editingBuiltMap}
+          />
+        </Suspense>
       )}
 
       {appState === 'builder-test-complete' && (

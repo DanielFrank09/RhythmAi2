@@ -23,7 +23,25 @@ declare global {
   interface Window {
     YT: any;
     __ytApiReady: Promise<void>;
+    onYouTubeIframeAPIReady: (() => void) | undefined;
   }
+}
+
+/** Lazily loads the YouTube IFrame API on first use */
+let ytLoadPromise: Promise<void> | null = null;
+function ensureYTApiLoaded(): Promise<void> {
+  if (window.YT?.Player) return Promise.resolve();
+  if (ytLoadPromise) return ytLoadPromise;
+  ytLoadPromise = new Promise<void>((resolve) => {
+    window.__ytApiReady = new Promise<void>((res) => {
+      window.onYouTubeIframeAPIReady = () => { res(); resolve(); };
+    });
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    tag.async = true;
+    document.head.appendChild(tag);
+  });
+  return ytLoadPromise;
 }
 
 export class YouTubeAudioEngine extends EventEmitter<AudioEngineEventMap> {
@@ -68,10 +86,8 @@ export class YouTubeAudioEngine extends EventEmitter<AudioEngineEventMap> {
     this.videoId = videoId;
     this.setState(AudioEngineState.LOADING);
 
-    // Wait for YT API to be ready
-    if (window.__ytApiReady) {
-      await window.__ytApiReady;
-    }
+    // Wait for YT API to be ready (lazy-loaded on first use)
+    await ensureYTApiLoaded();
 
     if (!window.YT?.Player) {
       throw new Error('YouTube IFrame API not loaded');

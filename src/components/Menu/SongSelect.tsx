@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, type DragEvent } from 'react';
 import { useIsMobile } from '../../hooks/useIsMobile'; // MOBILE: responsive breakpoint
 import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
-import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuilder';
+import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './builderStorage';
 import ShopModal from './ShopModal';
 import { AudioEngine } from '../../audio/AudioEngine';
 import { MultiplayerManager, type MultiplayerEvent } from '../../multiplayer/MultiplayerManager';
