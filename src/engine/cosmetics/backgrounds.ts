@@ -107,7 +107,7 @@ function drawMatrixRain(ctx: CanvasRenderingContext2D, w: number, h: number, _fr
 
 export const BACKGROUND_REGISTRY: Record<string, BackgroundSkin> = {
   bg_default: {
-    cssBackground: 'linear-gradient(135deg, #1a0533 0%, #0a1628 50%, #0a0a0f 100%)',
+    cssBackground: '#000000',
     canvasDraw: (ctx, w, h, _frame) => {
       const grad = ctx.createLinearGradient(0, 0, w, h);
       grad.addColorStop(0, '#1a0533');

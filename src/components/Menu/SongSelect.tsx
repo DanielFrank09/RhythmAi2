@@ -1458,7 +1458,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             </div>
           ) : (
             // MOBILE: cap song list at 40vh so difficulty panel is visible below; desktop keeps 70vh
-            <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-2 sm:pr-8" style={{ maxHeight: isMobile ? '40vh' : '70vh' }}>
+            <div className="song-list flex flex-col gap-4 overflow-y-auto pr-2 sm:pr-8" style={{ maxHeight: isMobile ? '40vh' : '70vh', paddingLeft: 8, marginLeft: -8, paddingRight: 8, clipPath: 'none' }}>
               {sortedSongs.length === 0 ? (
                 <p className="text-sm text-gray-500">No songs in this tab yet.</p>
               ) : (
@@ -1483,7 +1483,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                         color: song.id === 'b22' ? '#fff' : undefined,
                         ...(_showGlow ? {
                           border: `4px solid ${_hardestRank!.color}`,
-                          boxShadow: `0 0 18px 5px ${_hardestRank!.color}99, 0 0 6px 2px ${_hardestRank!.color}66`,
                         } : {}),
                       }}
                       aria-pressed={song.id === selectedSongId}
@@ -1502,7 +1501,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                                   fontWeight: 900,
                                   fontSize: '13px',
                                   lineHeight: 1,
-                                  textShadow: `0 0 8px ${_hardestRank.color}, 0 0 3px ${_hardestRank.color}`,
                                   letterSpacing: '0.05em',
                                   ...(_hardestRank.rank === 'SSS' ? { background: _hardestRank.gradient, WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' } : {}),
                                 }}
