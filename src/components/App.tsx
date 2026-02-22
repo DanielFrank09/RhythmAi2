@@ -12,8 +12,17 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { useFirestoreProfile } from '../hooks/useFirestoreProfile';
 import type { GameResult } from '../utils/calculateCredits';
 import { TouchLaneOverlay } from './Game/TouchLaneOverlay';
+import { LoginScreen } from './Auth/LoginScreen';
+import { AccountButton } from './Auth/AccountButton';
+import { PreviewBanner } from './Preview/PreviewBanner';
+import { UpdateNotification } from './UpdateNotification';
+import { submitScore, attachOnlineListener } from '../lib/scoreSync';
+import { auth, firebaseEnabled } from '../firebase';
 import '../styles/global.css';
 import '../styles/components.css';
+
+const IS_PREVIEW = import.meta.env.VITE_PREVIEW_MODE === 'true';
+const IS_ELECTRON = !!(window as any).electronAPI?.isElectron;
 
 // Lazy-loaded components (not needed on initial render)
 const Settings = lazy(() => import('./Menu/Settings').then(m => ({ default: m.Settings })));
@@ -140,6 +149,19 @@ export function App() {
   const audioEngineRef = useRef<AudioEngine | null>(null);
   const gameEngineRef = useRef<GameEngine | null>(null);
   const isMobile = useIsMobile();
+
+  // ── Auth gating ────────────────────────────────────────────────────
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    // If Firebase is disabled or preview mode, skip auth gate
+    if (!firebaseEnabled || IS_PREVIEW) return true;
+    // If user is already signed in (page refresh), skip gate
+    return !!auth?.currentUser;
+  });
+
+  // Attach offline score sync listener on mount
+  useEffect(() => {
+    attachOnlineListener();
+  }, []);
 
   const [appState, setAppState] = useState<AppState>('menu');
   const [isLoadingBeatmap, setIsLoadingBeatmap] = useState(false);
@@ -409,6 +431,20 @@ export function App() {
             },
           };
         });
+
+        // Submit score to Firestore (with offline queue fallback)
+        submitScore({
+          songId: meta.songId,
+          songName: meta.songName,
+          difficulty: activeDifficulty,
+          score: copy.score,
+          maxCombo: copy.maxCombo,
+          accuracy: copy.accuracy,
+          perfect: copy.judgments.perfect,
+          great: copy.judgments.good,
+          good: 0,
+          miss: copy.judgments.miss,
+        }).catch((err) => console.warn('[App] submitScore failed:', err));
       }
 
       const totalNotes = copy.judgments.perfect + copy.judgments.good + copy.judgments.miss;
@@ -1436,6 +1472,27 @@ export function App() {
 
   return (
     <div className="app">
+      {/* Auth gate — show login screen if not authenticated */}
+      {!isAuthenticated && (
+        <LoginScreen onAuthenticated={() => setIsAuthenticated(true)} />
+      )}
+
+      {/* Preview banner for web preview builds */}
+      <PreviewBanner />
+
+      {/* Auto-update notification (Electron only) */}
+      {IS_ELECTRON && <UpdateNotification />}
+
+      {/* Account button in top-right corner when on menu */}
+      {isAuthenticated && appState === 'menu' && (
+        <div className="fixed top-3 right-3 z-50">
+          <AccountButton
+            displayName={undefined}
+            onSignOut={() => setIsAuthenticated(false)}
+          />
+        </div>
+      )}
+
       {/* Canvas is ALWAYS mounted so GameEngine can attach to it.
           Hidden via CSS when not actively playing. */}
       <div className="game" style={{ display: isPlaying ? undefined : 'none' }}>

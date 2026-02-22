@@ -1,0 +1,61 @@
+# electron-builder.yml — Build config for Rhythm AI desktop app
+appId: com.rhythmai.app
+productName: Rhythm AI
+copyright: Copyright © 2024 Rhythm AI
+
+directories:
+  output: release
+  buildResources: build-resources
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - "!node_modules"
+  - "!src"
+  - "!electron"
+  - "!ffmpeg-8.0.1"
+  - "!ffmpeg-8.0.1-essentials_build"
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build-resources/icon.ico
+  # For code signing, set CSC_LINK and CSC_KEY_PASSWORD env vars in CI
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+
+mac:
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+  icon: build-resources/icon.icns
+  category: public.app-category.games
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build-resources/entitlements.mac.plist
+  entitlementsInherit: build-resources/entitlements.mac.plist
+  # For code signing, set CSC_LINK and CSC_KEY_PASSWORD env vars in CI
+  # For notarization, set APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
+
+linux:
+  target:
+    - AppImage
+  icon: build-resources/icon.png
+  category: Game
+
+publish:
+  provider: github
+  releaseType: release
+
+# Auto-update configuration
+autoUpdate: true

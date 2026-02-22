@@ -1,12 +1,12 @@
 import { memo, useState, useCallback, useRef } from 'react';
-import type { SongInfo } from '../../multiplayer/MultiplayerManager';
+import type { MultiplayerSongInfo } from '../../multiplayer/MultiplayerManager';
 import type { Difficulty } from '../../beatmap/BeatmapGenerator';
 
 interface MultiplayerWaitingRoomProps {
   role: 'host' | 'guest';
   roomCode: string;
   lobbyState: string;
-  songInfo: SongInfo | null;
+  songInfo: MultiplayerSongInfo | null;
   opponentConnected: boolean;
   onSelectSong: (file: File, difficulty: Difficulty) => void;
   onGuestReady: (file: File) => void;

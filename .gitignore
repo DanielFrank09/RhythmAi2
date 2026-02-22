@@ -41,3 +41,6 @@ ffmpeg-8.0.1/
 ffmpeg-8.0.1-essentials_build/
 ffmpeg.exe
 .vercel
+
+# Claude AI internal
+.claude/

@@ -1,5 +1,19 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, signInAnonymously, type Auth } from 'firebase/auth';
+import {
+  getAuth,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInWithPopup,
+  GoogleAuthProvider,
+  updateProfile,
+  sendPasswordResetEmail,
+  signOut as firebaseSignOut,
+  linkWithCredential,
+  EmailAuthProvider,
+  type Auth,
+  type User,
+} from 'firebase/auth';
 import { getFirestore, enableIndexedDbPersistence, type Firestore } from 'firebase/firestore';
 
 const firebaseConfig = {
@@ -46,6 +60,9 @@ if (hasConfig) {
 export { auth, db };
 export const firebaseEnabled = hasConfig && app !== null;
 
+// ── Auth helpers ─────────────────────────────────────────────────────
+
+/** Anonymous sign-in (existing behavior) */
 export const signInGuest = async () => {
   if (!auth) return null;
   try {
@@ -55,4 +72,62 @@ export const signInGuest = async () => {
     console.error("Error signing in anonymously:", error);
     throw error;
   }
+};
+
+/** Email/password sign-up */
+export const signUpWithEmail = async (email: string, password: string, displayName: string) => {
+  if (!auth) throw new Error('Firebase not initialized');
+  const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+  await updateProfile(userCredential.user, { displayName });
+  return userCredential.user;
+};
+
+/** Email/password sign-in */
+export const signInWithEmail = async (email: string, password: string) => {
+  if (!auth) throw new Error('Firebase not initialized');
+  const userCredential = await signInWithEmailAndPassword(auth, email, password);
+  return userCredential.user;
+};
+
+/** Google OAuth sign-in */
+export const signInWithGoogle = async () => {
+  if (!auth) throw new Error('Firebase not initialized');
+  const provider = new GoogleAuthProvider();
+  provider.addScope('profile');
+  provider.addScope('email');
+  const userCredential = await signInWithPopup(auth, provider);
+  return userCredential.user;
+};
+
+/** Upgrade an anonymous account to email/password */
+export const linkAnonymousToEmail = async (email: string, password: string, displayName: string) => {
+  if (!auth?.currentUser) throw new Error('No current user');
+  if (!auth.currentUser.isAnonymous) throw new Error('Current user is not anonymous');
+  const credential = EmailAuthProvider.credential(email, password);
+  const result = await linkWithCredential(auth.currentUser, credential);
+  await updateProfile(result.user, { displayName });
+  return result.user;
+};
+
+/** Send password reset email */
+export const resetPassword = async (email: string) => {
+  if (!auth) throw new Error('Firebase not initialized');
+  await sendPasswordResetEmail(auth, email);
+};
+
+/** Sign out */
+export const signOut = async () => {
+  if (!auth) return;
+  await firebaseSignOut(auth);
+};
+
+/** Update display name */
+export const updateDisplayName = async (displayName: string) => {
+  if (!auth?.currentUser) throw new Error('No current user');
+  await updateProfile(auth.currentUser, { displayName });
+};
+
+/** Get current user */
+export const getCurrentUser = (): User | null => {
+  return auth?.currentUser ?? null;
 };

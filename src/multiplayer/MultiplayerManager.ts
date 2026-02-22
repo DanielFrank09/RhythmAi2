@@ -2,10 +2,16 @@
 // MultiplayerManager - Pure Firebase RTDB multiplayer (no WebRTC)
 // -----------------------------------------------------------------------------
 //
+// AUDIO POLICY: NEVER store audio bytes (base64, ArrayBuffer, Blob, etc.) in
+// Firebase. Only song *metadata* (name, songId, duration, isBuiltIn) may be
+// written to the Realtime Database. If you need the guest to play a custom
+// song, the guest must already have it in their local library (matched by
+// songId). If they don't have it, the game is blocked with a user message.
+//
 // All communication happens via Firebase Realtime Database REST API.
 // Host writes messages to rooms/{CODE}/hostMsg/{pushId}
 // Guest writes messages to rooms/{CODE}/guestMsg/{pushId}
-// Each side polls the other's message path every 300ms.
+// Each side polls the other's message path every 400ms.
 //
 // This bypasses ALL NAT/firewall/STUN/TURN issues entirely.
 // -----------------------------------------------------------------------------
@@ -28,12 +34,14 @@ export type LobbyState =
   | 'playing'
   | 'finished';
 
-export interface SongInfo {
+/** Metadata-only song descriptor sent over the wire (NO audio bytes). */
+export interface MultiplayerSongInfo {
   songName: string;
+  songId: string;            // djb2-based deterministic ID
   difficulty: Difficulty;
-  fileSize: number;
-  isCustom?: boolean;       // true if host uploaded a custom song
-  customSongKey?: string;   // Firebase path key for the custom song data
+  duration: number;          // seconds (rounded)
+  isBuiltIn: boolean;
+  builtInPath?: string;      // e.g. '/music/Foo_320k.mp3' — only set for built-in songs
 }
 
 export interface PlayerScore {
@@ -54,7 +62,7 @@ export type MultiplayerEvent =
   | { kind: 'state-change'; state: LobbyState }
   | { kind: 'opponent-connected' }
   | { kind: 'opponent-disconnected' }
-  | { kind: 'song-info'; data: SongInfo }
+  | { kind: 'song-info'; data: MultiplayerSongInfo }
   | { kind: 'guest-ready' }
   | { kind: 'start-game'; startAt: number }   // startAt = absolute timestamp both sides use
   | { kind: 'opponent-score'; data: PlayerScore }
@@ -198,7 +206,7 @@ export class MultiplayerManager {
         break;
 
       case 'song-info':
-        this.emit({ kind: 'song-info', data: d as SongInfo });
+        this.emit({ kind: 'song-info', data: d as MultiplayerSongInfo });
         this.setState('waiting-guest-ready');
         break;
 
@@ -353,7 +361,7 @@ export class MultiplayerManager {
 
   // -- Host actions -----------------------------------------------------------
 
-  sendSongInfo(info: SongInfo): void {
+  sendSongInfo(info: MultiplayerSongInfo): void {
     this.fbSend('song-info', info);
     this.setState('waiting-guest-ready');
   }
@@ -401,34 +409,6 @@ export class MultiplayerManager {
 
   private stopScoreSync(): void {
     if (this.scoreInterval) { clearInterval(this.scoreInterval); this.scoreInterval = null; }
-  }
-
-  // -- Custom song upload (host stores file as base64 in Firebase) -----------
-
-  async uploadCustomSong(file: File): Promise<string> {
-    console.log('[MP] Uploading custom song:', file.name, 'size:', file.size);
-    if (file.size > 8 * 1024 * 1024) {
-      throw new Error('Song file too large (max 8MB). Use a smaller file.');
-    }
-    const base64 = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = () => reject(new Error('Failed to read file'));
-      reader.readAsDataURL(file);
-    });
-    const key = `customSong_${Date.now()}`;
-    await dbPut(`${this.roomPath}/${key}`, base64);
-    console.log('[MP] Custom song uploaded, key:', key);
-    return key;
-  }
-
-  async downloadCustomSong(key: string): Promise<File> {
-    console.log('[MP] Downloading custom song, key:', key);
-    const base64 = await dbGet<string>(`${this.roomPath}/${key}`);
-    if (!base64) throw new Error('Custom song not found in room');
-    const res = await fetch(base64);
-    const blob = await res.blob();
-    return new File([blob], 'custom_song.mp3', { type: blob.type || 'audio/mpeg' });
   }
 
   // -- Cleanup ----------------------------------------------------------------

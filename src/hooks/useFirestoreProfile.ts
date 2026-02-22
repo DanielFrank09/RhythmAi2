@@ -6,7 +6,8 @@ import {
   increment, 
   arrayUnion, 
   onSnapshot,
-  runTransaction
+  runTransaction,
+  serverTimestamp
 } from 'firebase/firestore';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth, db, signInGuest, firebaseEnabled } from '../firebase';
@@ -18,13 +19,32 @@ export interface ActiveCosmetics {
   hitZonePulse: string;
 }
 
+export interface SongDifficultyRecord {
+  bestScore: number;
+  bestAccuracy: number;
+  bestRank: string;
+  totalPlays: number;
+}
+
+export interface SongRecord {
+  songName: string;
+  byDifficulty: Partial<Record<string, SongDifficultyRecord>>;
+}
+
 export interface UserProfile {
+  displayName: string;
+  email: string;
+  createdAt: unknown; // Firestore Timestamp or null
   balance: number;
   ownedItems: string[];
   activeCosmetics: ActiveCosmetics;
+  songRecords: Record<string, SongRecord>;
 }
 
 const DEFAULT_PROFILE: UserProfile = {
+  displayName: '',
+  email: '',
+  createdAt: null,
   balance: 0,
   ownedItems: [],
   activeCosmetics: {
@@ -32,7 +52,8 @@ const DEFAULT_PROFILE: UserProfile = {
     hitText: 'ht_default',
     noteTrail: 'nt_default',
     hitZonePulse: 'hz_default'
-  }
+  },
+  songRecords: {},
 };
 
 // LocalStorage fallback keys
@@ -47,9 +68,13 @@ function loadLocalProfile(): UserProfile {
     const localOwned = JSON.parse(localStorage.getItem(LS_OWNED) || '[]');
     const localActive = JSON.parse(localStorage.getItem(LS_ACTIVE) || JSON.stringify(DEFAULT_PROFILE.activeCosmetics));
     return {
+      displayName: '',
+      email: '',
+      createdAt: null,
       balance: isNaN(localBalance) ? 0 : localBalance,
       ownedItems: Array.isArray(localOwned) ? localOwned : [],
-      activeCosmetics: { ...DEFAULT_PROFILE.activeCosmetics, ...localActive }
+      activeCosmetics: { ...DEFAULT_PROFILE.activeCosmetics, ...localActive },
+      songRecords: {},
     };
   } catch {
     return DEFAULT_PROFILE;
@@ -110,10 +135,14 @@ export function useFirestoreProfile() {
     const unsubscribe = onSnapshot(docRef, (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data() as Partial<UserProfile>;
-        const newProfile = {
+        const newProfile: UserProfile = {
+          displayName: data.displayName ?? user.displayName ?? '',
+          email: data.email ?? user.email ?? '',
+          createdAt: data.createdAt ?? null,
           balance: data.balance ?? 0,
           ownedItems: data.ownedItems ?? [],
-          activeCosmetics: { ...DEFAULT_PROFILE.activeCosmetics, ...(data.activeCosmetics || {}) }
+          activeCosmetics: { ...DEFAULT_PROFILE.activeCosmetics, ...(data.activeCosmetics || {}) },
+          songRecords: (data.songRecords as Record<string, SongRecord>) ?? {},
         };
         setProfile(newProfile);
         
@@ -122,8 +151,14 @@ export function useFirestoreProfile() {
         localStorage.setItem(LS_OWNED, JSON.stringify(newProfile.ownedItems));
         localStorage.setItem(LS_ACTIVE, JSON.stringify(newProfile.activeCosmetics));
       } else {
-        // Initialize new user document
-        setDoc(docRef, DEFAULT_PROFILE).catch(console.error);
+        // Initialize new user document with expanded schema
+        const initialProfile: Record<string, unknown> = {
+          ...DEFAULT_PROFILE,
+          displayName: user.displayName ?? '',
+          email: user.email ?? '',
+          createdAt: serverTimestamp(),
+        };
+        setDoc(docRef, initialProfile).catch(console.error);
       }
       setLoading(false);
     }, (error) => {
@@ -224,11 +259,68 @@ export function useFirestoreProfile() {
     }
   }, [user, isOffline]);
 
+  /** Update a song record after completing a game */
+  const updateSongRecord = useCallback(async (
+    songId: string,
+    songName: string,
+    difficulty: string,
+    score: number,
+    accuracy: number,
+    rank: string,
+  ) => {
+    // Build the updated record locally
+    setProfile(prev => {
+      const existing = prev.songRecords[songId];
+      const existingDiff = existing?.byDifficulty?.[difficulty];
+      const newDiffRecord: SongDifficultyRecord = {
+        bestScore: Math.max(score, existingDiff?.bestScore ?? 0),
+        bestAccuracy: Math.max(accuracy, existingDiff?.bestAccuracy ?? 0),
+        bestRank: rank, // Always update to latest rank (could be smarter)
+        totalPlays: (existingDiff?.totalPlays ?? 0) + 1,
+      };
+
+      const newSongRecords = {
+        ...prev.songRecords,
+        [songId]: {
+          songName,
+          byDifficulty: {
+            ...(existing?.byDifficulty ?? {}),
+            [difficulty]: newDiffRecord,
+          },
+        },
+      };
+
+      return { ...prev, songRecords: newSongRecords };
+    });
+
+    // Persist to Firestore
+    if (user && !isOffline && db) {
+      try {
+        const docRef = doc(db, 'users', user.uid);
+        const existing = profile.songRecords[songId]?.byDifficulty?.[difficulty];
+        await updateDoc(docRef, {
+          [`songRecords.${songId}.songName`]: songName,
+          [`songRecords.${songId}.byDifficulty.${difficulty}.bestScore`]:
+            Math.max(score, existing?.bestScore ?? 0),
+          [`songRecords.${songId}.byDifficulty.${difficulty}.bestAccuracy`]:
+            Math.max(accuracy, existing?.bestAccuracy ?? 0),
+          [`songRecords.${songId}.byDifficulty.${difficulty}.bestRank`]: rank,
+          [`songRecords.${songId}.byDifficulty.${difficulty}.totalPlays`]:
+            increment(1),
+        });
+      } catch (e) {
+        console.error("Failed to update song record in Firestore", e);
+      }
+    }
+  }, [user, isOffline, profile.songRecords]);
+
   return {
     ...profile,
+    user,
     addCredits,
     purchaseItem,
     equipItem,
+    updateSongRecord,
     loading
   };
 }

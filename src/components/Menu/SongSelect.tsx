@@ -7,8 +7,10 @@ import ShopModal from './ShopModal';
 import { useFirestoreProfile } from '../../hooks/useFirestoreProfile';
 import { getBackgroundSkin } from '../../engine/cosmetics';
 import { AudioEngine } from '../../audio/AudioEngine';
-import { MultiplayerManager, type MultiplayerEvent } from '../../multiplayer/MultiplayerManager';
+import { MultiplayerManager, type MultiplayerEvent, type MultiplayerSongInfo } from '../../multiplayer/MultiplayerManager';
 import { CiShop } from 'react-icons/ci';
+import { isElectron as isElectronEnv } from '../../lib/localSongLibrary';
+import { computeSongId } from '../../lib/songId';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
 type SongTab = 'builtin' | 'personal' | 'youtube' | 'multiplayer';
@@ -243,7 +245,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     const [mpDifficulty, setMpDifficulty] = useState<Difficulty>('medium');
     const [opponentConnected, setOpponentConnected] = useState(false);
     const [customMpFile, setCustomMpFile] = useState<File | null>(null);
-    const [guestSongInfo, setGuestSongInfo] = useState<{ songName: string; difficulty: Difficulty; isCustom?: boolean; customSongKey?: string } | null>(null);
+    const [guestSongInfo, setGuestSongInfo] = useState<MultiplayerSongInfo | null>(null);
+    const [guestSongMissing, setGuestSongMissing] = useState(false);
     const [toast, setToast] = useState<string | null>(null);
 
     const showToast = (msg: string, ms = 3000) => {
@@ -271,33 +274,57 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           showToast('Opponent disconnected');
         }
         if (event.kind === 'song-info') {
-          // Guest received song info from host
-          setGuestSongInfo({
-            songName: event.data.songName,
-            difficulty: event.data.difficulty as Difficulty,
-            isCustom: event.data.isCustom,
-            customSongKey: event.data.customSongKey,
-          });
-          // Auto-ready the guest
-          mpManager.sendGuestReady();
+          // Guest received song metadata from host (no audio bytes)
+          const info = event.data;
+          setGuestSongInfo(info);
+          setGuestSongMissing(false);
+
+          if (info.isBuiltIn) {
+            // Built-in song — guest has it too
+            mpManager.sendGuestReady();
+          } else {
+            // Custom song — check if guest has it in their local personal songs
+            // Try to find a matching song by songId in personal songs (IndexedDB) or local library
+            loadPersonalSongsFromDb().then(personalSongs => {
+              // For web personal songs we can't compute songId without audio duration,
+              // so we match by name as a fallback. In Electron, songId is populated.
+              const match = personalSongs.find(s => s.name === info.songName);
+              if (match) {
+                mpManager.sendGuestReady();
+              } else {
+                setGuestSongMissing(true);
+                // Don't send guest-ready — game is blocked
+              }
+            }).catch(() => {
+              setGuestSongMissing(true);
+            });
+          }
         }
         if (event.kind === 'start-game') {
           // Guest: host started the game — trigger game start
           if (guestSongInfo && onMultiplayerStart) {
             const { startAt } = event;
-            if (guestSongInfo.isCustom && guestSongInfo.customSongKey) {
-              // Download custom song from Firebase
-              mpManager.downloadCustomSong(guestSongInfo.customSongKey).then((file) => {
-                onMultiplayerStart(file, guestSongInfo.songName, guestSongInfo.difficulty, 'guest', startAt);
-              }).catch(err => {
-                console.error('Failed to download custom song:', err);
-                setError('Failed to download custom song from host.');
-              });
-            } else {
-              const builtIn = BUILT_IN_SONGS.find(s => s.name === guestSongInfo.songName);
+            if (guestSongInfo.isBuiltIn && guestSongInfo.builtInPath) {
+              // Built-in song — load by path
+              const builtIn = BUILT_IN_SONGS.find(s => s.path === guestSongInfo.builtInPath);
               if (builtIn?.path) {
                 onMultiplayerStart(builtIn.path, builtIn.name, guestSongInfo.difficulty, 'guest', startAt);
               }
+            } else {
+              // Custom song — find in guest's personal songs by name
+              loadPersonalSongsFromDb().then(personalSongs => {
+                const match = personalSongs.find(s => s.name === guestSongInfo.songName);
+                if (match?.file) {
+                  onMultiplayerStart(match.file, match.name, guestSongInfo.difficulty, 'guest', startAt);
+                } else if (match?.youtubeVideoId) {
+                  // YouTube personal song — guests can't play these without re-downloading
+                  setError('Cannot play this custom song — YouTube songs must be added to your library first.');
+                } else {
+                  setError('Song not found in your library.');
+                }
+              }).catch(() => {
+                setError('Failed to load personal songs.');
+              });
             }
           }
         }
@@ -358,29 +385,39 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       setOpponentConnected(false);
       setOpponentName('');
       setGuestSongInfo(null);
+      setGuestSongMissing(false);
       setChosenSongId(null);
     };
 
     const handleHostStart = async () => {
       if (!mpManager) return;
 
-      // Custom song path
+      // Custom / personal song path (metadata only — NO upload)
       if (customMpFile) {
         try {
           setConnecting(true);
-          const key = await mpManager.uploadCustomSong(customMpFile);
+          // Get audio duration for songId computation
+          const duration = await new Promise<number>((resolve, reject) => {
+            const audio = new Audio();
+            audio.addEventListener('loadedmetadata', () => resolve(audio.duration));
+            audio.addEventListener('error', () => reject(new Error('Cannot read audio duration')));
+            audio.src = URL.createObjectURL(customMpFile);
+          });
+          const songName = customMpFile.name.replace(/\.[^.]+$/, '');
+          const songId = computeSongId(customMpFile.name, duration);
+
           mpManager.sendSongInfo({
-            songName: customMpFile.name.replace(/\.[^.]+$/, ''),
+            songName,
+            songId,
             difficulty: mpDifficulty,
-            fileSize: customMpFile.size,
-            isCustom: true,
-            customSongKey: key,
+            duration: Math.round(duration),
+            isBuiltIn: false,
           });
           await new Promise(r => setTimeout(r, 600));
           const startAt = mpManager.startGame();
           setConnecting(false);
           if (onMultiplayerStart) {
-            onMultiplayerStart(customMpFile, customMpFile.name.replace(/\.[^.]+$/, ''), mpDifficulty, 'host', startAt);
+            onMultiplayerStart(customMpFile, songName, mpDifficulty, 'host', startAt);
           }
         } catch (err) {
           setConnecting(false);
@@ -396,8 +433,11 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
       mpManager.sendSongInfo({
         songName: song.name,
+        songId: song.id,        // built-in songs use their static ID
         difficulty: mpDifficulty,
-        fileSize: 0,
+        duration: 0,            // not needed for built-in matching
+        isBuiltIn: true,
+        builtInPath: song.path,
       });
 
       await new Promise(r => setTimeout(r, 600));
@@ -471,7 +511,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                   padding: '10px 20px', borderRadius: 10, background: customMpFile ? '#8b5cf6' : '#374151',
                   color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', ...font,
                 }}>
-                  {customMpFile ? `✓ ${customMpFile.name}` : '📁 Upload Custom Song (MP3)'}
+                  {customMpFile ? `✓ ${customMpFile.name}` : '📁 Use Custom Song (MP3)'}
                   <input
                     type="file"
                     accept="audio/*"
@@ -484,9 +524,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                 </label>
                 {customMpFile && (
                   <button onClick={() => setCustomMpFile(null)} style={{ padding: '6px 12px', borderRadius: 8, background: '#ef4444', color: '#fff', fontSize: 12, ...font }}>Remove</button>
-                )}
-                {customMpFile && customMpFile.size > 8 * 1024 * 1024 && (
-                  <span style={{ color: '#ef4444', fontSize: 12 }}>File too large (max 8MB)</span>
                 )}
               </div>
 
@@ -513,7 +550,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               {/* Start button */}
               <button
                 onClick={handleHostStart}
-                disabled={(!chosenSongId && !customMpFile) || !opponentConnected || connecting || (customMpFile != null && customMpFile.size > 8 * 1024 * 1024)}
+                disabled={(!chosenSongId && !customMpFile) || !opponentConnected || connecting}
                 style={{
                   padding: '16px 40px',
                   borderRadius: 999,
@@ -525,16 +562,23 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                   ...font,
                 }}
               >
-                {!opponentConnected ? 'Waiting for opponent...' : connecting ? 'Uploading song...' : (!chosenSongId && !customMpFile) ? 'Pick a song' : 'Start Game'}
+                {!opponentConnected ? 'Waiting for opponent...' : connecting ? 'Starting...' : (!chosenSongId && !customMpFile) ? 'Pick a song' : 'Start Game'}
               </button>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
               {guestSongInfo ? (
                 <div style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: '#22c55e' }}>Song: {guestSongInfo.songName}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: guestSongMissing ? '#ef4444' : '#22c55e' }}>Song: {guestSongInfo.songName}</div>
                   <div style={{ fontSize: 16, color: '#fff', marginTop: 4 }}>Difficulty: {guestSongInfo.difficulty}</div>
-                  <div style={{ fontSize: 14, color: '#aaa', marginTop: 8 }}>Waiting for host to start...</div>
+                  {guestSongMissing ? (
+                    <div style={{ marginTop: 12, padding: '12px 20px', background: '#7f1d1d', borderRadius: 10, color: '#fca5a5', fontSize: 14, lineHeight: 1.5 }}>
+                      <strong>You don't have this song.</strong><br />
+                      Ask the host to pick a built-in song, or add <em>"{guestSongInfo.songName}"</em> to your Personal songs tab before playing.
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 14, color: '#aaa', marginTop: 8 }}>Waiting for host to start...</div>
+                  )}
                 </div>
               ) : (
                 <div style={{ fontSize: 16, color: '#aaa' }}>Waiting for host to pick a song...</div>
@@ -779,11 +823,27 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   // Auto mod toggle: when enabled, the engine will auto-play this song
   const [autoModEnabled, setAutoModEnabled] = useState<boolean>(false);
 
-  // Load personal songs from IndexedDB on mount
+  // Load personal songs from IndexedDB (web) or filesystem (Electron) on mount
   useEffect(() => {
-    loadPersonalSongsFromDb()
-      .then((songsFromDb) => setPersonalSongs(songsFromDb))
-      .catch((error) => console.error('Failed to load personal songs from IndexedDB', error));
+    if (isElectronEnv()) {
+      // Electron: load from local filesystem
+      const api = (window as any).electronAPI;
+      if (api?.listLocalSongs) {
+        api.listLocalSongs().then((localSongs: any[]) => {
+          const mapped: SongEntry[] = localSongs.map((s: any) => ({
+            id: `local-${s.filename}`,
+            name: s.name,
+            source: 'personal' as const,
+            path: `local-song://${encodeURIComponent(s.path)}`,
+          }));
+          setPersonalSongs(mapped);
+        }).catch((err: unknown) => console.error('Failed to load local songs', err));
+      }
+    } else {
+      loadPersonalSongsFromDb()
+        .then((songsFromDb) => setPersonalSongs(songsFromDb))
+        .catch((error) => console.error('Failed to load personal songs from IndexedDB', error));
+    }
   }, []);
 
   // Load built maps from builder IDB
@@ -803,8 +863,9 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     };
   }, []);
 
-  // Save personal songs to IndexedDB whenever they change
+  // Save personal songs to IndexedDB whenever they change (web only — Electron uses filesystem)
   useEffect(() => {
+    if (isElectronEnv()) return; // Electron songs are managed by the filesystem
     savePersonalSongsToDb(personalSongs).catch((error) =>
       console.error('Failed to save personal songs to IndexedDB', error)
     );
@@ -1004,10 +1065,62 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     });
   }, [playDemo, lastPlayedMap]);
 
-  const addPersonalFiles = useCallback((files: File[]) => {
+  const addPersonalFiles = useCallback(async (files: File[]) => {
     const mediaFiles = files.filter((file) => file.type.startsWith('audio/') || file.type.startsWith('video/'));
     if (!mediaFiles.length) return;
 
+    // Electron: import to local filesystem and reload the list
+    if (isElectronEnv()) {
+      const api = (window as any).electronAPI;
+      // We can't pass File objects to Electron IPC, so write them directly
+      // For now, use the import dialog approach or drag-drop paths
+      // The File objects from the browser file picker don't have full paths,
+      // so we add them as personal songs with file objects (same as web mode)
+      const dupes = mediaFiles.filter((file) =>
+        personalSongs.some((s) => s.name === fileNameToTitle(file.name))
+      );
+      const unique = mediaFiles.filter((file) =>
+        !personalSongs.some((s) => s.name === fileNameToTitle(file.name))
+      );
+
+      if (dupes.length > 0) {
+        const dupeNames = dupes.map((f) => `"${fileNameToTitle(f.name)}"`).join(', ');
+        alert(`You already have ${dupeNames} in your songs.`);
+      }
+      if (!unique.length) return;
+
+      const mapped: SongEntry[] = unique.map((file) => ({
+        id: `personal-${Date.now()}-${Math.random().toString(36).slice(2, 9)}-${file.name}`,
+        name: fileNameToTitle(file.name),
+        source: 'personal' as const,
+        file,
+      }));
+      setPersonalSongs((prev) => [...mapped, ...prev]);
+      setActiveTab('personal');
+      setSelectedSongId(mapped[0].id);
+      setSelectedDifficulty(null);
+
+      // Also try to refresh from filesystem if songs were imported via Electron dialog
+      if (api?.listLocalSongs) {
+        api.listLocalSongs().then((localSongs: any[]) => {
+          const fsSongs: SongEntry[] = localSongs.map((s: any) => ({
+            id: `local-${s.filename}`,
+            name: s.name,
+            source: 'personal' as const,
+            path: `local-song://${encodeURIComponent(s.path)}`,
+          }));
+          setPersonalSongs((prev) => {
+            // Merge: keep file-based entries that aren't yet on disk, add all fs entries
+            const fsIds = new Set(fsSongs.map(s => s.id));
+            const fileOnly = prev.filter(s => s.file && !fsIds.has(s.id));
+            return [...fsSongs, ...fileOnly];
+          });
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    // Web: original behavior
     // Check for duplicates by matching filename against existing personal song files
     const dupes = mediaFiles.filter((file) =>
       personalSongs.some((s) => s.file?.name === file.name)
@@ -1104,6 +1217,16 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     // Handle built-in songs with paths
     if (selectedSong.path) {
       try {
+        // Electron local songs: read via IPC
+        if (isElectronEnv() && selectedSong.path.startsWith('local-song://')) {
+          const api = (window as any).electronAPI;
+          const decoded = decodeURIComponent(selectedSong.path.replace('local-song://', ''));
+          const arrayBuffer: ArrayBuffer = await api.readAudioFile(decoded);
+          const blob = new Blob([arrayBuffer], { type: 'audio/mpeg' });
+          const file = new File([blob], decoded.split(/[\\/]/).pop() ?? 'song.mp3', { type: 'audio/mpeg' });
+          onStartGame(file, selectedDifficulty, selectedSong.id, selectedSong.name, rate, mods);
+          return;
+        }
         const response = await fetch(selectedSong.path);
         if (!response.ok) {
           console.error('Failed to load song:', selectedSong.name);
