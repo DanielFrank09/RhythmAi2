@@ -105,7 +105,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, YTDifficultyProfile> = {
     maxSubdivision: 4,
     speedSensitivity: 0.38,
     speedMin: 0.88,
-    speedMax: 1.55,
+    speedMax: 1.35,
     speedBaseline: 1.10,
   },
   extreme: {
@@ -119,7 +119,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, YTDifficultyProfile> = {
     maxSubdivision: 4,
     speedSensitivity: 0.42,
     speedMin: 0.90,
-    speedMax: 1.50,
+    speedMax: 1.30,
     speedBaseline: 1.12,
   },
   deadly: {
@@ -133,7 +133,7 @@ const DIFFICULTY_PROFILES: Record<Difficulty, YTDifficultyProfile> = {
     maxSubdivision: 4,
     speedSensitivity: 0.48,
     speedMin: 0.92,
-    speedMax: 1.60,
+    speedMax: 1.25,
     speedBaseline: 1.15,
   },
 };

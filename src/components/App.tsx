@@ -224,6 +224,7 @@ export function App() {
   const currentSongRef = useRef<{ file: File; difficulty: Difficulty; beatmap: GeneratedBeatmap; songId: string; songName: string } | null>(null);
   const currentModsRef = useRef<{ auto?: boolean; speedMod?: number } | null>(null);
   const currentSongMetaRef = useRef<{ songId: string; songName: string } | null>(null);
+  const songBestRecordsRef = useRef(songBestRecords);
   const uiIntervalRef = useRef<number | null>(null);
   const backgroundVideoRef = useRef<HTMLVideoElement | null>(null);
   const backgroundVideoUrlRef = useRef<string | null>(null);
@@ -258,6 +259,7 @@ export function App() {
 
   useEffect(() => {
     localStorage.setItem('songBestRecords', JSON.stringify(songBestRecords));
+    songBestRecordsRef.current = songBestRecords;
   }, [songBestRecords]);
 
   // ── Load built maps on mount ───────────────────────────────────────────
@@ -358,6 +360,21 @@ export function App() {
       // Update best record and wins/losses for this song/difficulty (ignore builder tests)
       // If mods were active for this run, skip counting wins/losses and awarding coins
       const modsActive = currentModsRef.current && (currentModsRef.current.auto === true || typeof currentModsRef.current.speedMod === 'number');
+
+      // Determine first-time completion before updating records
+      let isFirstCompletion = false;
+      if (!isBuilderTest && meta && activeDifficulty && !modsActive && !isLoss) {
+        const currentRecords = songBestRecordsRef.current;
+        const rec = currentRecords[meta.songId];
+        const recForDiff = rec?.byDifficulty?.[activeDifficulty];
+        if (!recForDiff || (recForDiff.wins === 0)) {
+          isFirstCompletion = true;
+        }
+      }
+
+      // Get song duration from audio engine
+      const songDurationSeconds = audioEngineRef.current?.getDuration() ?? 0;
+
       if (!isBuilderTest && meta && activeDifficulty && !modsActive) {
         setSongBestRecords((prev) => {
           const existing = prev[meta.songId];
@@ -411,6 +428,8 @@ export function App() {
         isAutoPlay: currentModsRef.current?.auto === true,
         completed: !isLoss,
         resultId: `run-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        songDurationSeconds,
+        isFirstCompletion,
       });
 
       setIsPaused(false);

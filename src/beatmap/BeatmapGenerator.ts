@@ -485,15 +485,15 @@ export class BeatmapGenerator {
 
         // Floors raised — even quiet sections stay fast; peaks go higher
         let minClamp = 0.88;
-        let maxClamp = 1.55;
+        let maxClamp = 1.20;
         if (difficulty === 'hard') {
           minClamp = 0.95;
-          maxClamp = 1.75; // let beat drops really punch
+          maxClamp = 1.35; // capped to match engine max speed
           const allowDeepDip = ratio < 0.5 && strengthDelta < -0.15;
           if (!allowDeepDip && mult < 1.00) mult = 1.00;
         } else if (difficulty === 'extreme' || difficulty === 'deadly') {
           minClamp = 0.92;
-          maxClamp = 1.65;
+          maxClamp = 1.30;
         }
 
         // Clamp to allowed range
@@ -1193,11 +1193,16 @@ export class BeatmapGenerator {
       const sustain = this.findSustainAt(sustains, note.time);
       if (!sustain) continue;
 
+      // Only convert to hold if the note is near the START of the sustain
+      // (within 0.5s). This prevents holds appearing at random positions
+      // in the middle of sustained segments where they feel disconnected.
+      if (note.time - sustain.start > 0.5) continue;
+
       // Probabilistic: only convert `holdFraction` of qualifying notes
       if (rng() > profile.holdFraction) continue;
 
       // Don't create holds too close together
-      if (note.time < lastHoldEnd + 0.45) continue;
+      if (note.time < lastHoldEnd + 0.6) continue;
 
       // Calculate hold duration = remaining sustain from note's time to segment end
       let holdDuration = sustain.end - note.time;

@@ -265,9 +265,9 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     }
 
     // Cap max speed — all difficulties get higher ceilings for dynamic feel
-    const maxCap = this.difficulty === 'hard' ? 1.45
-      : this.difficulty === 'extreme' ? 1.35
-      : this.difficulty === 'deadly' ? 1.30
+    const maxCap = this.difficulty === 'hard' ? 1.35
+      : this.difficulty === 'extreme' ? 1.30
+      : this.difficulty === 'deadly' ? 1.25
       : 1.20;
     mult = Math.min(mult, maxCap);
 
@@ -731,7 +731,12 @@ export class GameEngine extends EventEmitter<GameEventMap> {
         const absError = Math.abs(error);
 
         // Must be within the outer (good) hit window
-        if (absError <= this.config.hitWindow.good && absError < bestAbsError) {
+        // Hold notes get a wider initial hit window (1.5x) for easier engagement
+        const isHold = !!(note.holdDuration && note.holdDuration > 0);
+        const effectiveWindow = isHold
+          ? this.config.hitWindow.good * 1.5
+          : this.config.hitWindow.good;
+        if (absError <= effectiveWindow && absError < bestAbsError) {
           bestNote = note;
           bestAbsError = absError;
         }
@@ -828,7 +833,7 @@ export class GameEngine extends EventEmitter<GameEventMap> {
       const requiredDuration = holdEnd - holdStart;
       const completionRatio = requiredDuration > 0 ? heldDuration / requiredDuration : 1;
 
-      if (completionRatio >= 0.5) {
+      if (completionRatio >= 0.4) {
         // Successfully completed hold — award full points
         note.holdCompleted = true;
         const judgment = note.judgment ?? HitJudgment.GOOD;
@@ -932,7 +937,7 @@ export class GameEngine extends EventEmitter<GameEventMap> {
         if (!note.holdReleaseGrace) {
           // Start grace period — don't drop immediately
           note.holdReleaseGrace = songTime;
-        } else if (songTime - note.holdReleaseGrace > 0.05) {
+        } else if (songTime - note.holdReleaseGrace > 0.12) {
           // Grace period expired — actually process the release
           note.holdReleaseGrace = undefined;
           this.processHoldRelease(note.lane, songTime);
@@ -944,6 +949,15 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
       // Miss detection – note has passed the hit zone beyond the window
       if (note.state === NoteState.ACTIVE && songTime - note.time > effectiveMissThreshold) {
+        // ── Fade-in grace: don't penalise misses in the first 3 seconds ──
+        const FADE_IN_GRACE = 3.0;
+        if (note.time < FADE_IN_GRACE) {
+          // Silently remove the note instead of counting a miss
+          note.state = NoteState.MISSED;
+          note.judgedAt = songTime;
+          continue;
+        }
+
         // If a large frame jump skipped over the entire hit window in one tick,
         // do not immediately convert to miss on this frame.
         // This prevents "invisible" phantom misses when the browser stalls.
