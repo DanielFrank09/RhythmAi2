@@ -1,5 +1,6 @@
 import React, { memo, useState } from 'react';
 import { TargetFPS } from '../../engine/GameEngine';
+import { useIsMobile } from '../../hooks/useIsMobile'; // MOBILE: responsive layout
 
 const HEALTH_BAR_COLOR_OPTIONS: Array<{
   value: 'green' | 'red' | 'blue' | 'yellow' | 'white';
@@ -45,7 +46,17 @@ interface SettingsProps {
  */
 export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, healthBarColor, onHealthBarColorChange, menuLightMode, onMenuLightModeChange, backtickRetryEnabled, onBacktickRetryChange, onClose }) => {
   const [editingLane, setEditingLane] = useState<number | null>(null);
-  
+  const isMobile = useIsMobile(); // MOBILE: drives all ≤768px layout switches
+
+  // MOBILE: hex values for the health bar color swatch picker buttons
+  const HEALTH_BAR_SWATCHES: Record<typeof healthBarColor, string> = {
+    green:  '#22c55e',
+    red:    '#ef4444',
+    blue:   '#3b82f6',
+    yellow: '#eab308',
+    white:  '#f8fafc',
+  };
+
   const fpsOptions = [
     { 
       value: TargetFPS.FPS_60, 
@@ -66,10 +77,21 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
 
   return (
     <div className="settings-overlay" onClick={onClose}>
-      <div className={`settings-panel ${menuLightMode ? 'settings-panel--light' : ''}`} onClick={(e) => e.stopPropagation()}>
+      <div
+        className={`settings-panel ${menuLightMode ? 'settings-panel--light' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+        // MOBILE: override fixed 500px min-width; fluid width capped at 480px; 85vh max-height
+        style={{ width: 'min(90vw, 480px)', maxHeight: '85vh', minWidth: 'unset', overflowY: 'auto' }}
+      >
         <div className="settings__header">
           <h2 className="settings__title">Settings</h2>
-          <button className="settings__close" onClick={onClose} aria-label="Close settings">
+          {/* MOBILE: 44×44px minimum touch target */}
+          <button
+            className="settings__close"
+            onClick={onClose}
+            aria-label="Close settings"
+            style={{ minHeight: '44px', minWidth: '44px', width: '44px', height: '44px' }}
+          >
             ×
           </button>
         </div>
@@ -81,12 +103,14 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
             Choose based on your display and hardware capabilities.
           </p>
 
-          <div className="settings__fps-options">
+          {/* MOBILE: flex-wrap gives each FPS button equal width across the full row */}
+          <div className="settings__fps-options flex flex-wrap">
             {fpsOptions.map((option) => (
               <button
                 key={option.value}
                 className={`settings__fps-option ${currentFPS === option.value ? 'active' : ''}`}
                 onClick={() => onFPSChange(option.value)}
+                style={{ flex: '1 1 0' }} // MOBILE: equal flex distribution
               >
                 <div className="settings__fps-label">{option.label}</div>
                 <div className="settings__fps-desc">{option.description}</div>
@@ -141,13 +165,14 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
             <div className="settings__audio-row">
               <div className="settings__audio-label">Music Volume</div>
               <input
-                className="settings__audio-slider"
+                className={`settings__audio-slider${isMobile ? ' settings__audio-slider--mobile' : ''}`}
                 type="range"
                 min={0}
                 max={1}
                 step={0.01}
                 value={musicVolume}
                 onChange={(e) => onMusicVolumeChange(Number(e.target.value))}
+                style={isMobile ? { height: '24px' } : undefined} // MOBILE: taller track, larger thumb
               />
               <div className="settings__audio-value">{Math.round(musicVolume * 100)}%</div>
             </div>
@@ -155,13 +180,14 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
             <div className="settings__audio-row">
               <div className="settings__audio-label">Perfect Beat Volume</div>
               <input
-                className="settings__audio-slider"
+                className={`settings__audio-slider${isMobile ? ' settings__audio-slider--mobile' : ''}`}
                 type="range"
                 min={0}
                 max={1}
                 step={0.01}
                 value={sfxVolume}
                 onChange={(e) => onSfxVolumeChange(Number(e.target.value))}
+                style={isMobile ? { height: '24px' } : undefined} // MOBILE: taller track, larger thumb
               />
               <div className="settings__audio-value">{Math.round(sfxVolume * 100)}%</div>
             </div>
@@ -210,21 +236,33 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
               <div className="settings__audio-value">{backtickRetryEnabled ? 'On' : 'Off'}</div>
             </div>
 
-            <div className="settings__audio-row">
+            {/* MOBILE: swatch buttons replace <select>; flex-wrap to 2 rows on narrow screens */}
+            <div className="settings__audio-row" style={{ flexWrap: 'wrap', rowGap: '4px' }}>
               <div className="settings__audio-label">Health Bar Color</div>
-              <select
-                className="settings__audio-select"
-                value={healthBarColor}
-                onChange={(e) =>
-                  onHealthBarColorChange(
-                    e.target.value as 'green' | 'red' | 'blue' | 'yellow' | 'white'
-                  )
-                }
-              >
+              <div className="flex flex-wrap gap-1.5"> {/* MOBILE: wraps naturally to 2 rows */}
                 {HEALTH_BAR_COLOR_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
+                  <button
+                    key={option.value}
+                    onClick={() => onHealthBarColorChange(option.value)}
+                    aria-label={option.label}
+                    title={option.label}
+                    style={{
+                      minWidth:  '44px', // MOBILE: 44px touch target
+                      minHeight: '44px', // MOBILE: 44px touch target
+                      background: HEALTH_BAR_SWATCHES[option.value],
+                      border: healthBarColor === option.value
+                        ? '3px solid #fff'
+                        : '3px solid transparent',
+                      outline: healthBarColor === option.value
+                        ? '2px solid rgba(255,255,255,0.55)'
+                        : 'none',
+                      outlineOffset: '2px',
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                    }}
+                  />
                 ))}
-              </select>
+              </div>
               <div className="settings__audio-value">{healthBarColor}</div>
             </div>
 

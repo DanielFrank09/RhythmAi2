@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import type { BeatmapNote } from '../../beatmap/BeatmapGenerator';
+import { useIsMobile } from '../../hooks/useIsMobile'; // MOBILE: responsive lane layout
+import { useTouchNoteInput } from '../../hooks/useTouchNoteInput'; // MOBILE: unified pointer-based note placement
 
 /* ── Types ────────────────────────────────────────────────────────────── */
 
@@ -72,6 +74,17 @@ export async function deleteBuilderMap(id: string): Promise<void> {
 const LANE_COUNT = 4;
 const LANE_LABELS = ['D', 'F', 'J', 'K'];
 const LANE_COLORS = ['#ef4444', '#22c55e', '#3b82f6', '#eab308'];
+
+// MOBILE: compact 2-lane mapping for screens ≤ 390px
+const COMPACT_LANE_COUNT = 2;
+const COMPACT_LANE_LABELS = ['L', 'R'];
+const COMPACT_LANE_COLORS = ['#ef4444', '#3b82f6'];
+// Maps compact lane index → real 4-lane indices for each "page"
+const COMPACT_LANE_PAGES: number[][] = [
+  [0, 1], // page 0: original lanes D, F
+  [2, 3], // page 1: original lanes J, K
+];
+const MIN_TOUCH_TARGET_PX = 48; // MOBILE: 48px meets WCAG 2.5.8 / Apple HIG 44pt minimum
 const PIXELS_PER_SECOND = 120;
 const SNAP_DIVISIONS = [0, 1, 2, 4, 8, 16]; // 0 === Off, then beat divisions
 const MIN_ZOOM = 40;
@@ -199,8 +212,24 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   const [holdDuration, setHoldDuration] = useState(0.5);
   const [songMixRate, setSongMixRate] = useState(1);
   const [copiedNotes, setCopiedNotes] = useState<BeatmapNote[]>([]);
-  const [holdDrag, setHoldDrag] = useState<{ noteIndex: number; startClientX: number; initialHold: number } | null>(null);
-  const [noteDrag, setNoteDrag] = useState<{ noteIndex: number; startClientX: number; startClientY: number; initialTime: number; initialLane: number } | null>(null);
+  const [holdDrag, setHoldDrag] = useState<{ noteIndex: number; startClientX: number; initialHold: number; pointerId: number } | null>(null);
+  const [noteDrag, setNoteDrag] = useState<{ noteIndex: number; startClientX: number; startClientY: number; initialTime: number; initialLane: number; pointerId: number } | null>(null);
+
+  // MOBILE: 2-lane compact mode for narrow screens (≤ 390px)
+  const isMobile = useIsMobile();
+  const [compactLanePage, setCompactLanePage] = useState(0);
+  const useCompactLanes = isMobile && typeof window !== 'undefined' && window.innerWidth <= 390;
+  const activeLaneCount = useCompactLanes ? COMPACT_LANE_COUNT : LANE_COUNT;
+  const activeLaneLabels = useCompactLanes ? COMPACT_LANE_LABELS : LANE_LABELS;
+  const activeLaneColors = useCompactLanes
+    ? COMPACT_LANE_COLORS
+    : LANE_COLORS;
+  // Map visible lane index → real lane index
+  const visibleToRealLane = useCallback(
+    (visibleLane: number) =>
+      useCompactLanes ? COMPACT_LANE_PAGES[compactLanePage][visibleLane] : visibleLane,
+    [useCompactLanes, compactLanePage],
+  );
 
   const timelineRef = useRef<HTMLDivElement>(null);
   const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -516,10 +545,12 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
     handlePasteNotes,
   ]);
 
+  // MOBILE: PointerEvent for hold-drag (works for both mouse and touch)
   useEffect(() => {
     if (!holdDrag) return;
 
-    const onMouseMove = (event: MouseEvent) => {
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerId !== holdDrag.pointerId) return;
       const current = notesRef.current;
       const target = current[holdDrag.noteIndex];
       if (!target || typeof target.holdDuration !== 'number') return;
@@ -542,22 +573,27 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       pushHistorySnapshot(nextNotes);
     };
 
-    const onMouseUp = () => {
+    const onPointerUp = (event: PointerEvent) => {
+      if (event.pointerId !== holdDrag.pointerId) return;
       setHoldDrag(null);
     };
 
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
   }, [holdDrag, pxPerSec, duration, pushHistorySnapshot, getHoldType]);
 
+  // MOBILE: PointerEvent for note-drag (works for both mouse and touch)
   useEffect(() => {
     if (!noteDrag) return;
 
-    const onMouseMove = (event: MouseEvent) => {
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerId !== noteDrag.pointerId) return;
       const current = notesRef.current;
       const target = current[noteDrag.noteIndex];
       if (!target) return;
@@ -589,18 +625,21 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       setSelectedNoteIdx(noteDrag.noteIndex);
     };
 
-    const onMouseUp = () => {
+    const onPointerUp = (event: PointerEvent) => {
+      if (event.pointerId !== noteDrag.pointerId) return;
       setNoteDrag(null);
       setTimeout(() => {
         suppressPlacementClickRef.current = false;
       }, 0);
     };
 
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
   }, [noteDrag, duration, snapTime, pxPerSec, pushHistorySnapshot]);
 
@@ -615,9 +654,10 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
     }
   }, [playbackTime, pxPerSec, isPlaying, scrollLeft]);
 
-  /* ── Click on timeline to place note ── */
-  const handleTimelineClick = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
+  /* ── Pointer-down on timeline to place note (unified mouse + touch) ── */
+  // MOBILE: PointerEvent replaces MouseEvent so touch works identically
+  const handleTimelinePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
       if (suppressPlacementClickRef.current) {
         suppressPlacementClickRef.current = false;
         return;
@@ -628,8 +668,10 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       const y = e.clientY - rect.top;
 
       const laneAreaHeight = e.currentTarget.clientHeight || 240;
-      const laneHeight = laneAreaHeight / LANE_COUNT;
-      const lane = Math.min(LANE_COUNT - 1, Math.max(0, Math.floor(y / laneHeight)));
+      const laneHeight = laneAreaHeight / activeLaneCount;
+      // MOBILE: map visible lane → real lane when in compact 2-lane mode
+      const visibleLane = Math.min(activeLaneCount - 1, Math.max(0, Math.floor(y / laneHeight)));
+      const lane = visibleToRealLane(visibleLane);
       const rawTime = x / pxPerSec;
       const time = snapTime(rawTime);
 
@@ -665,8 +707,33 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       holdDuration,
       getHoldType,
       pushHistorySnapshot,
+      activeLaneCount,
+      visibleToRealLane,
     ]
   );
+
+  // MOBILE: useTouchNoteInput hook for tap-based note placement on individual lane divs
+  const handleTouchNotePlaced = useCallback(
+    (lane: number, time: number) => {
+      const snapped = snapTime(time);
+      if (snapped < 0 || snapped > duration) return;
+
+      const newNote: BeatmapNote = { time: snapped, lane: visibleToRealLane(lane) };
+      if (holdMode) {
+        newNote.holdDuration = holdDuration;
+        newNote.holdType = getHoldType(holdDuration);
+      }
+      pushHistorySnapshot([...notesRef.current, newNote]);
+    },
+    [snapTime, duration, visibleToRealLane, holdMode, holdDuration, getHoldType, pushHistorySnapshot],
+  );
+
+  const getCurrentTime = useCallback(() => playbackTime, [playbackTime]);
+
+  const { getPointerHandlers: getTouchLaneHandlers } = useTouchNoteInput({
+    onNotePlaced: handleTouchNotePlaced,
+    getCurrentTime,
+  });
 
   const handleTest = useCallback(() => {
     if (!audioFile) return;
@@ -1091,44 +1158,64 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
 
       {/* ── Note timeline / lanes ── */}
       <div className="builder-lanes-wrapper" onWheel={handleScroll}>
-        {/* Lane labels */}
+        {/* Lane labels — MOBILE: compact 2-lane mode with page toggle */}
         <div className="builder-lane-labels">
-          {LANE_LABELS.map((label, i) => (
-            <div key={i} className="builder-lane-label" style={{ borderLeftColor: LANE_COLORS[i] }}>
+          {activeLaneLabels.map((label, i) => (
+            <div key={i} className="builder-lane-label" style={{ borderLeftColor: activeLaneColors[i] }}>
               {label}
             </div>
           ))}
         </div>
+        {/* MOBILE: lane page toggle for compact 2-lane mode */}
+        {useCompactLanes && (
+          <div className="flex items-center gap-1 px-1 py-0.5 text-xs" style={{ background: 'rgba(0,0,0,0.4)' }}>
+            {COMPACT_LANE_PAGES.map((page, pageIdx) => (
+              <button
+                key={pageIdx}
+                className={`px-2 py-1 rounded min-h-[44px] ${
+                  compactLanePage === pageIdx
+                    ? 'bg-sky-600 text-white'
+                    : 'bg-gray-700 text-gray-300'
+                }`}
+                onClick={() => setCompactLanePage(pageIdx)}
+              >
+                {page.map((l) => LANE_LABELS[l]).join(' / ')}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Scrollable timeline */}
         <div
           ref={timelineRef}
           className="builder-timeline"
-          onClick={handleTimelineClick}
+          onPointerDown={handleTimelinePointerDown}
           onContextMenu={handleTimelineContextMenu}
+          style={{ touchAction: 'pan-x' }} // MOBILE: allow horizontal scroll but capture taps
         >
           <div className="builder-timeline-inner" style={{ width: totalWidth }}>
             {/* Grid lines */}
             {renderGridLines(duration, bpm, SNAP_DIVISIONS[snapDivIdx], pxPerSec, scrollLeft, timelineRef.current?.clientWidth ?? 800)}
 
-            {/* Lane backgrounds */}
-            {Array.from({ length: LANE_COUNT }).map((_, i) => (
+            {/* Lane backgrounds — MOBILE: uses activeLaneCount for compact 2-lane mode */}
+            {Array.from({ length: activeLaneCount }).map((_, i) => (
               <div
                 key={i}
                 className="builder-lane-bg"
+                {...(isMobile ? getTouchLaneHandlers(i) : {})} // MOBILE: tap-to-place via useTouchNoteInput
                 style={{
-                  top: `${(i * (timelineRef.current?.clientHeight ?? 240)) / LANE_COUNT}px`,
-                  height: `${(timelineRef.current?.clientHeight ?? 240) / LANE_COUNT}px`,
+                  top: `${(i * (timelineRef.current?.clientHeight ?? 240)) / activeLaneCount}px`,
+                  height: `${Math.max(MIN_TOUCH_TARGET_PX, (timelineRef.current?.clientHeight ?? 240) / activeLaneCount)}px`,
                   backgroundColor: i % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.05)',
                 }}
               />
             ))}
 
-            {Array.from({ length: LANE_COUNT - 1 }).map((_, i) => (
+            {Array.from({ length: activeLaneCount - 1 }).map((_, i) => (
               <div
                 key={`lane-divider-${i}`}
                 className="builder-lane-divider"
-                style={{ top: `${((i + 1) * (timelineRef.current?.clientHeight ?? 240)) / LANE_COUNT}px` }}
+                style={{ top: `${((i + 1) * (timelineRef.current?.clientHeight ?? 240)) / activeLaneCount}px` }}
               />
             ))}
 
@@ -1163,7 +1250,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
                     >
                       <div
                         className="builder-note-hold-handle"
-                        onMouseDown={(e) => {
+                        onPointerDown={(e: React.PointerEvent) => {
                           e.preventDefault();
                           e.stopPropagation();
                           setSelectedNoteIdx(idx);
@@ -1171,6 +1258,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
                             noteIndex: idx,
                             startClientX: e.clientX,
                             initialHold: note.holdDuration ?? holdDuration,
+                            pointerId: e.pointerId, // MOBILE: track pointer for multi-touch safety
                           });
                         }}
                         title="Drag to stretch hold note"
@@ -1191,7 +1279,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
                       e.stopPropagation();
                       setSelectedNoteIdx(idx);
                     }}
-                    onMouseDown={(e) => {
+                    onPointerDown={(e: React.PointerEvent) => {
                       e.preventDefault();
                       e.stopPropagation();
                       suppressPlacementClickRef.current = true;
@@ -1202,6 +1290,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
                         startClientY: e.clientY,
                         initialTime: note.time,
                         initialLane: note.lane,
+                        pointerId: e.pointerId, // MOBILE: track pointer for multi-touch safety
                       });
                     }}
                   />

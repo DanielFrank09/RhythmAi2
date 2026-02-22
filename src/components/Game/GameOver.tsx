@@ -2,6 +2,7 @@ import { memo } from 'react';
 import type { ScoreState } from '../../engine/types';
 import type { PlayerScore } from '../../multiplayer/MultiplayerManager';
 import { RankDisplay } from './RankDisplay';
+import { useIsMobile } from '../../hooks/useIsMobile'; // MOBILE: responsive breakpoint
 
 interface GameOverProps {
   score: ScoreState;
@@ -17,6 +18,7 @@ export const GameOver = memo<GameOverProps>(({
   score, outcome, onRestart, onMainMenu,
   isMultiplayer, opponentScore, opponentFinished,
 }) => {
+  const isMobile = useIsMobile(); // MOBILE: drives all ≤768px layout switches
   const totalNotes = score.judgments.perfect + score.judgments.good + score.judgments.miss;
   const hitRate = totalNotes > 0
     ? ((score.judgments.perfect + score.judgments.good) / totalNotes) * 100
@@ -45,13 +47,21 @@ export const GameOver = memo<GameOverProps>(({
           </div>
         ) : (
           <>
-            <div className={`mp-results__verdict mp-results__verdict--${mpVerdict}`}>
+            {/* MOBILE: clamp font-size for fluid verdict banner scaling */}
+            <div
+              className={`mp-results__verdict mp-results__verdict--${mpVerdict}`}
+              style={{ fontSize: 'clamp(1.5rem, 6vw, 3rem)' }}
+            >
               {mpVerdict === 'win' ? '🏆 Victory!' : mpVerdict === 'lose' ? '💀 Defeat' : '🤝 Tie'}
             </div>
 
-            <div className="mp-results__cards">
+            {/* MOBILE: flex-col stacks You card above Opponent card on small screens */}
+            <div className={`mp-results__cards${isMobile ? ' flex-col' : ''}`}>
               {/* You */}
-              <div className={`mp-results__card ${mpVerdict === 'win' ? 'mp-results__card--winner' : ''}`}>
+              <div
+                className={`mp-results__card ${mpVerdict === 'win' ? 'mp-results__card--winner' : ''}`}
+                style={isMobile ? { padding: '0.75rem' } : undefined} // MOBILE: -25% padding
+              >
                 <div className="mp-results__card-title">You</div>
                 <div className="mp-results__card-score">{score.score.toLocaleString()}</div>
                 <div className="mp-results__card-stat">Accuracy: {score.accuracy.toFixed(2)}%</div>
@@ -68,7 +78,10 @@ export const GameOver = memo<GameOverProps>(({
               </div>
 
               {/* Opponent */}
-              <div className={`mp-results__card ${mpVerdict === 'lose' ? 'mp-results__card--winner' : ''}`}>
+              <div
+                className={`mp-results__card ${mpVerdict === 'lose' ? 'mp-results__card--winner' : ''}`}
+                style={isMobile ? { padding: '0.75rem' } : undefined} // MOBILE: -25% padding
+              >
                 <div className="mp-results__card-title">Opponent</div>
                 <div className="mp-results__card-score">{opponentScore!.score.toLocaleString()}</div>
                 <div className="mp-results__card-stat">Accuracy: {opponentScore!.accuracy.toFixed(2)}%</div>
@@ -86,7 +99,11 @@ export const GameOver = memo<GameOverProps>(({
             </div>
 
             <div className="mp-results__actions">
-              <button className="btn" onClick={onMainMenu}>Return to Menu</button>
+              {/* MOBILE: full-width button with 44px min touch target */}
+              <button
+                className={`btn${isMobile ? ' w-full min-h-[44px]' : ''}`}
+                onClick={onMainMenu}
+              >Return to Menu</button>
             </div>
           </>
         )}
@@ -101,42 +118,68 @@ export const GameOver = memo<GameOverProps>(({
 
       <RankDisplay accuracy={score.accuracy} />
 
-      <div className="game-over__stats">
-        <div className="game-over__stat">
+      {/* MOBILE: 2-col grid (desktop: 3-col); override min-width that overflows 375px */}
+      <div
+        className={`game-over__stats grid gap-2 ${isMobile ? 'grid-cols-2' : 'grid-cols-3'}`}
+        style={isMobile ? { minWidth: 'unset', width: '100%' } : undefined}
+      >
+        {/* MOBILE: flex-col so label stacks above value within each grid cell */}
+        <div
+          className="game-over__stat"
+          style={isMobile ? { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' } : undefined}
+        >
           <span className="game-over__stat-label">Final Score</span>
           <span className="game-over__stat-value">{score.score.toLocaleString()}</span>
         </div>
 
-        <div className="game-over__stat">
+        <div
+          className="game-over__stat"
+          style={isMobile ? { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' } : undefined}
+        >
           <span className="game-over__stat-label">Max Combo</span>
           <span className="game-over__stat-value">{score.maxCombo}x</span>
         </div>
 
-        <div className="game-over__stat">
+        <div
+          className="game-over__stat"
+          style={isMobile ? { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' } : undefined}
+        >
           <span className="game-over__stat-label">Accuracy</span>
           <span className="game-over__stat-value">{score.accuracy.toFixed(2)}%</span>
         </div>
 
-        <div className="game-over__stat">
+        <div
+          className="game-over__stat"
+          style={isMobile ? { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' } : undefined}
+        >
           <span className="game-over__stat-label">Hit Rate</span>
           <span className="game-over__stat-value">{hitRate.toFixed(1)}%</span>
         </div>
 
-        <div className="game-over__stat">
+        <div
+          className="game-over__stat"
+          style={isMobile ? { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' } : undefined}
+        >
           <span className="game-over__stat-label">Perfect</span>
           <span className="game-over__stat-value" style={{ color: 'var(--color-perfect)' }}>
             {score.judgments.perfect}
           </span>
         </div>
 
-        <div className="game-over__stat">
+        <div
+          className="game-over__stat"
+          style={isMobile ? { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' } : undefined}
+        >
           <span className="game-over__stat-label">Good</span>
           <span className="game-over__stat-value" style={{ color: 'var(--color-good)' }}>
             {score.judgments.good}
           </span>
         </div>
 
-        <div className="game-over__stat">
+        <div
+          className="game-over__stat"
+          style={isMobile ? { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' } : undefined}
+        >
           <span className="game-over__stat-label">Miss</span>
           <span className="game-over__stat-value" style={{ color: 'var(--color-miss)' }}>
             {score.judgments.miss}
@@ -144,11 +187,18 @@ export const GameOver = memo<GameOverProps>(({
         </div>
       </div>
 
-      <div className="game-over__actions">
-        <button className="btn btn-success" onClick={onRestart}>
+      {/* MOBILE: stack buttons in a column; each is full-width with 44px min touch target */}
+      <div className={`game-over__actions${isMobile ? ' flex-col w-full' : ''}`}>
+        <button
+          className={`btn btn-success${isMobile ? ' w-full min-h-[44px]' : ''}`}
+          onClick={onRestart}
+        >
           Play Again
         </button>
-        <button className="btn" onClick={onMainMenu}>
+        <button
+          className={`btn${isMobile ? ' w-full min-h-[44px]' : ''}`}
+          onClick={onMainMenu}
+        >
           Return
         </button>
       </div>

@@ -184,3 +184,147 @@ select:focus-visible {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--color-text-muted);
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Responsive foundation — gameplay-specific tokens
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── Desktop baseline (769px+) ──────────────────────────────────────────
+   These values are also declared here so every breakpoint-aware token is
+   visible in one place. They intentionally repeat or extend the :root block
+   so a developer can find all responsive tokens without scrolling up.     */
+:root {
+  --lane-width:        100px;
+  --hud-scale:         1;
+  --touch-target-min:  32px;
+}
+
+/* ─── Tablet overrides (481px – 768px) ──────────────────────────────────── */
+@media (max-width: 768px) {
+  :root {
+    /* ── Spacing: ~15% reduction ── */
+    --space-xs:  0.2rem;      /* was 0.25rem */
+    --space-sm:  0.4rem;      /* was 0.5rem  */
+    --space-md:  0.85rem;     /* was 1rem    */
+    --space-lg:  1.25rem;     /* was 1.5rem  */
+    --space-xl:  1.65rem;     /* was 2rem    */
+    --space-2xl: 2.5rem;      /* was 3rem    */
+    --space-3xl: 3.25rem;     /* was 4rem    */
+
+    /* ── Typography: headings down one step, body unchanged ── */
+    --font-size-4xl: 2.25rem;  /* was 3rem    */
+    --font-size-3xl: 1.75rem;  /* was 2rem    */
+    --font-size-2xl: 1.35rem;  /* was 1.5rem  */
+    --font-size-xl:  1.125rem; /* was 1.25rem */
+    /* sm / md / xs unchanged — body text stays fully readable */
+
+    /* ── Gameplay tokens ── */
+    --lane-width:        80px;
+    --hud-scale:         0.85;
+    --touch-target-min:  36px;
+  }
+}
+
+/* ─── Mobile overrides (≤ 480px) ────────────────────────────────────────── */
+/* Target: ~390×844 portrait (iPhone 14, 1:2.36 ratio) and similar phones.  */
+@media (max-width: 480px) {
+  :root {
+    /* ── Spacing: ~25–30% reduction from desktop ── */
+    --space-xs:  0.175rem;   /* was 0.25rem  (-30%) */
+    --space-sm:  0.35rem;    /* was 0.5rem   (-30%) */
+    --space-md:  0.7rem;     /* was 1rem     (-30%) */
+    --space-lg:  1.05rem;    /* was 1.5rem   (-30%) */
+    --space-xl:  1.4rem;     /* was 2rem     (-30%) */
+    --space-2xl: 2.1rem;     /* was 3rem     (-30%) */
+    --space-3xl: 2.8rem;     /* was 4rem     (-30%) */
+
+    /* ── Typography ──
+       Rule: every heading shrinks one further step vs tablet;
+       body text floors at 14px (0.875rem) for legibility.            */
+    --font-size-xs:  0.6875rem; /* 11px — labels/captions only        */
+    --font-size-sm:  0.75rem;   /* 12px — secondary text              */
+    --font-size-md:  0.875rem;  /* 14px — body (minimum readable)     */
+    --font-size-lg:  1rem;      /* 16px — was 1.125rem                */
+    --font-size-xl:  1.0625rem; /* 17px — was 1.25rem                 */
+    --font-size-2xl: 1.125rem;  /* 18px — sub-headings                */
+    --font-size-3xl: 1.375rem;  /* 22px — was 2rem                    */
+    --font-size-4xl: 1.75rem;   /* 28px — was 3rem (hero titles)       */
+
+    /* ── Gameplay tokens ── */
+    /* 4 lanes fill the viewport width minus 32px total horizontal padding */
+    --lane-width:        calc((100vw - 32px) / 4);
+    --hud-scale:         0.75;
+    --touch-target-min:  44px; /* Apple HIG / WCAG 2.5.5 minimum */
+  }
+
+  /* ── Interactive element minimum tap size ──────────────────────────── */
+  /* Applies to all buttons and role="button" elements in the game UI.   */
+  button,
+  [role="button"],
+  input[type="button"],
+  input[type="submit"],
+  input[type="reset"] {
+    min-height: var(--touch-target-min);
+    min-width:  var(--touch-target-min);
+  }
+
+  /* Range inputs get taller track + larger thumb for thumb accuracy */
+  input[type="range"] {
+    min-height: var(--touch-target-min);
+    cursor:     pointer;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    width:  28px;
+    height: 28px;
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width:  28px;
+    height: 28px;
+  }
+
+  /* Anchor tags acting as buttons */
+  a[role="button"] {
+    display:     inline-flex;
+    align-items: center;
+    min-height:  var(--touch-target-min);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Visibility utility classes
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── .mobile-hidden — visible on tablet/desktop, hidden on phones ─────── */
+.mobile-hidden {
+  display: revert; /* use whatever the element's natural display is */
+}
+
+@media (max-width: 480px) {
+  .mobile-hidden {
+    display: none !important;
+  }
+}
+
+/* ── .desktop-hidden — visible on mobile/tablet, hidden on desktop ────── */
+.desktop-hidden {
+  display: none !important;
+}
+
+@media (max-width: 768px) {
+  .desktop-hidden {
+    display: revert !important; /* restore natural display value */
+  }
+}
+
+/* ── .tablet-hidden — hidden at tablet AND mobile sizes ──────────────── */
+.tablet-hidden {
+  display: revert;
+}
+
+@media (max-width: 768px) {
+  .tablet-hidden {
+    display: none !important;
+  }
+}

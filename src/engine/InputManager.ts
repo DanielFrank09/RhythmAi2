@@ -114,6 +114,28 @@ export class InputManager {
     return [...this.laneHeld];
   }
 
+  // ── Programmatic input (touch / gamepad) ─────────────────────────────
+
+  /** Inject a lane press from a non-keyboard source (e.g. touch overlay). */
+  injectPress(lane: number): void {
+    if (lane < 0 || lane >= this.laneHeld.length) return;
+    // Prevent duplicate presses (same guard as key-repeat suppression)
+    const synthetic = `__touch_${lane}`;
+    if (this.keysDown.has(synthetic)) return;
+    this.keysDown.add(synthetic);
+    this.laneHeld[lane] = true;
+    this.queue.push({ lane, timestamp: performance.now(), type: 'press' });
+  }
+
+  /** Inject a lane release from a non-keyboard source. */
+  injectRelease(lane: number): void {
+    if (lane < 0 || lane >= this.laneHeld.length) return;
+    const synthetic = `__touch_${lane}`;
+    this.keysDown.delete(synthetic);
+    this.laneHeld[lane] = false;
+    this.queue.push({ lane, timestamp: performance.now(), type: 'release' });
+  }
+
   /** Flush all state (useful on pause/resume). */
   flush(): void {
     this.queue = [];

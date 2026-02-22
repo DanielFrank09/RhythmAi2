@@ -327,6 +327,21 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     this.input.setKeyBindings(bindings);
   }
 
+  /**
+   * Programmatic lane press — used by the mobile touch overlay.
+   * Equivalent to the player pressing the corresponding keyboard key.
+   */
+  pressLane(lane: number): void {
+    this.input.injectPress(lane);
+  }
+
+  /**
+   * Programmatic lane release — counterpart to pressLane().
+   */
+  releaseLane(lane: number): void {
+    this.input.injectRelease(lane);
+  }
+
   /** Update music volume (0..1), used by miss-dip restoration too. */
   setMusicVolume(volume: number): void {
     const clamped = Math.max(0, Math.min(1, volume));

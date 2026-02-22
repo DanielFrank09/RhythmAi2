@@ -137,7 +137,15 @@ export class CanvasRenderer {
 
   private recalculateGeometry(canvasW: number, canvasH: number): void {
     const lanes = this.config.laneColors.length;
-    const maxHighwayWidth = Math.min(canvasW * 0.6, lanes * 100);
+
+    // On mobile (< 768 CSS px), the highway spans 95% of viewport width
+    // so the 4 tap zones are large enough for comfortable thumb use.
+    // On desktop the original formula caps at lanes × 100px.
+    const isMobile = canvasW < 768;
+    const maxHighwayWidth = isMobile
+      ? Math.floor(canvasW * 0.95)
+      : Math.min(canvasW * 0.6, lanes * 100);
+
     this.laneWidth = Math.floor(maxHighwayWidth / lanes);
     this.highwayWidth = this.laneWidth * lanes;
     this.highwayLeft = Math.floor((canvasW - this.highwayWidth) / 2);

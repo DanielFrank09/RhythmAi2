@@ -3170,3 +3170,106 @@
   color: #1d4ed8 !important;
 }
 
+/* ─── Touch Lane Overlay (mobile gameplay) ────────────────────────────────── */
+
+.touch-lane-overlay {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  /* Match the mobile highway width: 95% of viewport */
+  width: 95vw;
+  height: 20%;                     /* bottom 20% of the game area */
+  display: none;                   /* hidden on desktop */
+  grid-template-columns: repeat(4, 1fr);
+  z-index: 70;                     /* above canvas + most HUD, below pause menu */
+  pointer-events: auto;
+  touch-action: none;              /* prevent scroll / zoom interference */
+}
+
+/* Show only on mobile */
+@media (max-width: 768px) {
+  .touch-lane-overlay {
+    display: grid;
+  }
+}
+
+.touch-lane-overlay__zone {
+  appearance: none;
+  border: none;
+  outline: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  background: var(--lane-bg, rgba(255, 255, 255, 0.06));
+  /* Subtle lane separator */
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 60ms ease;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  touch-action: none;
+}
+
+.touch-lane-overlay__zone:last-child {
+  border-right: none;
+}
+
+/* Active / pressed state */
+.touch-lane-overlay__zone[data-pressed="true"] {
+  background: var(--lane-active-bg, rgba(255, 255, 255, 0.25));
+}
+
+.touch-lane-overlay__label {
+  font-family: var(--font-mono, monospace);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+  user-select: none;
+  text-transform: uppercase;
+}
+
+.touch-lane-overlay__zone[data-pressed="true"] .touch-lane-overlay__label {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+/* ─── Mobile volume slider — larger track + thumb ─────────────────────────── */
+/* Class toggled via isMobile in Settings.tsx                                  */
+
+.settings__audio-slider--mobile {
+  height: 24px;   /* MOBILE: taller track for easier touch interaction */
+  cursor: pointer;
+}
+
+.settings__audio-slider--mobile::-webkit-slider-runnable-track {
+  height: 24px;
+  border-radius: 12px;
+}
+
+.settings__audio-slider--mobile::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 28px;   /* MOBILE: larger thumb, easier to grab */
+  height: 28px;  /* MOBILE: larger thumb */
+  border-radius: 50%;
+  background: var(--color-info, #38bdf8);
+  margin-top: -2px; /* vertically centre thumb on the track */
+  cursor: pointer;
+}
+
+.settings__audio-slider--mobile::-moz-range-track {
+  height: 24px;
+  border-radius: 12px;
+}
+
+.settings__audio-slider--mobile::-moz-range-thumb {
+  width: 28px;   /* MOBILE: larger thumb */
+  height: 28px;  /* MOBILE: larger thumb */
+  border-radius: 50%;
+  background: var(--color-info, #38bdf8);
+  border: none;
+  cursor: pointer;
+}

@@ -11,6 +11,8 @@ import { GameUI } from './Game/GameUI';
 import { GameOver } from './Game/GameOver';
 import { MapBuilder, loadBuilderMaps, type BuiltMapData } from './Menu/MapBuilder';
 import { MultiplayerManager, type PlayerScore, type MultiplayerEvent } from '../multiplayer/MultiplayerManager';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { TouchLaneOverlay } from './Game/TouchLaneOverlay';
 import '../styles/global.css';
 import '../styles/components.css';
 
@@ -152,6 +154,7 @@ export function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioEngineRef = useRef<AudioEngine | null>(null);
   const gameEngineRef = useRef<GameEngine | null>(null);
+  const isMobile = useIsMobile();
 
   const [appState, setAppState] = useState<AppState>('menu');
   const [isLoadingBeatmap, setIsLoadingBeatmap] = useState(false);
@@ -1416,6 +1419,10 @@ export function App() {
           Hidden via CSS when not actively playing. */}
       <div className="game" style={{ display: isPlaying ? undefined : 'none' }}>
         <canvas ref={canvasRef} className="game__canvas" />
+        {/* Mobile touch zones — rendered over the canvas, hidden on desktop via CSS */}
+        {isMobile && appState === 'playing' && (
+          <TouchLaneOverlay engineRef={gameEngineRef} />
+        )}
         {appState === 'playing' && (
           <GameUI
             score={score}

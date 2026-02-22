@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, type DragEvent } from 'react';
+import { useIsMobile } from '../../hooks/useIsMobile'; // MOBILE: responsive breakpoint
 import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
 import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './MapBuilder';
 import ShopModal from './ShopModal';
@@ -201,6 +202,8 @@ const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
 
 /* ── Component ────────────────────────────────────────────────────────── */
 export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuLightMode = false, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder, mpManager, onMultiplayerStart }: SongSelectProps) => {
+  // MOBILE: returns true when viewport width < 768px
+  const isMobile = useIsMobile();
   const [activeTab, setActiveTab] = useState<SongTab>('builtin');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty | null>(null);
@@ -478,39 +481,45 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
     // ── INITIAL VIEW (host/join selection) ──
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18, ...font }}>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+      // MOBILE: stretch alignment so inputs+buttons fill the pane width on narrow screens
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: isMobile ? 'stretch' : 'center', gap: 18, width: '100%', ...font }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: isMobile ? 'stretch' : 'center', gap: 8 }}>
+          {/* MOBILE: full-width display-name input (capped at 360px on desktop) */}
           <input
             placeholder="Display name"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            style={{ width: 360, height: 40, fontSize: 16, textAlign: 'center', borderRadius: 8, border: '1px solid #0b1220', padding: '6px 10px', color: '#000000', ...font }}
+            style={{ width: 'min(360px, 100%)', height: 44, fontSize: 16, textAlign: 'center', borderRadius: 8, border: '1px solid #0b1220', padding: '6px 10px', color: '#000000', ...font }}
           />
           <div style={{ fontSize: 13, color: '#e6f0fb', opacity: 0.9 }}>{displayName ? `Name: ${displayName}` : 'Set display name'}</div>
+          {/* MOBILE: 44px min-height touch target, full-width on mobile */}
           <button
             onClick={handleHost}
             disabled={connecting}
             className="btn"
-            style={{ background: '#dbeffc', color: '#071124', padding: '18px 72px', fontSize: 22, borderRadius: 12, ...font, opacity: connecting ? 0.6 : 1 }}
+            style={{ background: '#dbeffc', color: '#071124', padding: '14px 72px', fontSize: 22, borderRadius: 12, minHeight: 44, width: isMobile ? '100%' : undefined, ...font, opacity: connecting ? 0.6 : 1 }}
           >
             {connecting ? 'Creating...' : 'Host'}
           </button>
         </div>
 
-        <div style={{ width: 360, height: 2, background: '#333', margin: '4px 0' }} />
+        {/* MOBILE: divider spans full width (capped at 360px on desktop) */}
+        <div style={{ width: 'min(360px, 100%)', height: 2, background: '#333', margin: '4px 0' }} />
 
+        {/* MOBILE: full-width room-code input */}
         <input
           placeholder="Enter Room Code"
           value={pin}
           onChange={(e) => setPin(e.target.value.toUpperCase())}
           onKeyDown={(e) => { if (e.key === 'Enter') handleJoin(); }}
-          style={{ width: 360, height: 56, fontSize: 20, textAlign: 'center', borderRadius: 12, border: '1px solid #0b1220', background: '#ffffff', color: '#071124', letterSpacing: 3, ...font }}
+          style={{ width: 'min(360px, 100%)', height: 56, fontSize: 20, textAlign: 'center', borderRadius: 12, border: '1px solid #0b1220', background: '#ffffff', color: '#071124', letterSpacing: 3, ...font }}
         />
+        {/* MOBILE: 44px min-height touch target, full-width on mobile */}
         <button
           onClick={handleJoin}
           disabled={connecting}
           className="btn"
-          style={{ background: '#dbeffc', color: '#071124', padding: '18px 52px', fontSize: 18, borderRadius: 12, ...font, opacity: connecting ? 0.6 : 1 }}
+          style={{ background: '#dbeffc', color: '#071124', padding: '14px 52px', fontSize: 18, borderRadius: 12, minHeight: 44, width: isMobile ? '100%' : undefined, ...font, opacity: connecting ? 0.6 : 1 }}
         >
           {connecting ? 'Joining...' : 'Join'}
         </button>
@@ -1104,51 +1113,110 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
   /* ── Render ────────────────────────────────────────────────────────── */
   return (
-    <div className={`menu-root ${menuLightMode ? 'menu-root--light' : ''} flex min-h-screen w-full flex-col bg-game-bg px-6 py-6 md:px-10 lg:px-16`}>
+    // MOBILE: tighter horizontal padding on small screens
+    <div className={`menu-root ${menuLightMode ? 'menu-root--light' : ''} flex min-h-screen w-full flex-col bg-game-bg px-3 py-4 sm:px-6 sm:py-6 md:px-10 lg:px-16`}>
 
-      {/* ── Top bar: site name + tabs + settings ── */}
-      <nav className="mb-10 flex flex-wrap items-center gap-4">
-        <h1
-          className="mr-6 text-xl font-bold tracking-tight text-white cursor-pointer"
-          role="button"
-          tabIndex={0}
-          onClick={() => {
-            // If this component is visible, clicking the title should refresh
-            // the page so the app returns to the menu / reloads state.
-            try {
-              window.location.reload();
-            } catch (err) {
-              // Fallback: set location.href
-              window.location.href = window.location.href;
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              window.location.reload();
-            }
-          }}
-        >
-          Rhythm&nbsp;Ai
-        </h1>
+      {/* ── Top bar ────────────────────────────────────────────────────── */}
+      {/*
+        MOBILE: two-row nav layout
+          Row 1 (flex row): title on the left, icon-only buttons on the right
+          Row 2: horizontally-scrollable pill tab bar
+        Desktop (sm+): single flex-wrap row — title, tabs inline, full text buttons on right
+      */}
+      <nav className="mb-4 flex flex-col gap-2 sm:mb-10 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
 
-        {TAB_OPTIONS.map((tab) => {
-          const isActive = tab.id === activeTab;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => handleTabChange(tab.id)}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                isActive
-                  ? 'bg-white text-black'
-                  : 'text-gray-400 hover:text-white'
-              }`}
+        {/* Row 1 on mobile: title + icon-only action buttons */}
+        <div className="flex items-center gap-2">
+          {/* MOBILE: shrink title font to base; desktop keeps xl */}
+          <h1
+            className="font-bold tracking-tight text-white cursor-pointer text-base sm:text-xl sm:mr-6"
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              try { window.location.reload(); } catch (err) { window.location.href = window.location.href; }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); window.location.reload(); }
+            }}
+          >
+            Rhythm&nbsp;Ai
+          </h1>
+
+          {/* MOBILE: icon-only buttons (44×44 touch targets) — hidden on sm+ */}
+          <div className="ml-auto flex items-center gap-2 sm:hidden">
+            {/* MOBILE: Upload icon button */}
+            <label
+              htmlFor="personal-upload-mobile"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-md border border-gray-600 text-base text-gray-300 hover:border-white hover:text-white"
+              aria-label="Upload song"
             >
-              {tab.label}
-            </button>
-          );
-        })}
-        <div className="ml-auto flex items-center gap-3">
+              ＋
+              <input
+                id="personal-upload-mobile"
+                type="file"
+                accept="audio/*,video/*"
+                multiple
+                onChange={handleUploadFiles}
+                className="hidden"
+                aria-label="Upload personal songs or videos"
+              />
+            </label>
+
+            {(import.meta as any).env.DEV && (
+              <>
+                {/* MOBILE: Shop icon button */}
+                <button
+                  onClick={() => setShowShop((s) => !s)}
+                  className="flex h-11 w-11 items-center justify-center rounded-md border border-yellow-500 bg-yellow-500/10 text-base text-yellow-300"
+                  aria-label="Shop"
+                >🛒</button>
+                {showShop && <ShopModal onClose={() => setShowShop(false)} />}
+              </>
+            )}
+
+            {onOpenBuilder && (
+              // MOBILE: Map Builder icon button
+              <button
+                onClick={onOpenBuilder}
+                className="flex h-11 w-11 items-center justify-center rounded-md border border-blue-500 bg-blue-500/10 text-base text-blue-400"
+                aria-label="Map Builder"
+              >🛠</button>
+            )}
+
+            {onOpenSettings && (
+              // MOBILE: Settings icon button
+              <button
+                onClick={onOpenSettings}
+                className="flex h-11 w-11 items-center justify-center rounded-md border border-gray-600 text-base text-gray-300 hover:border-white hover:text-white"
+                aria-label="Settings"
+              >⚙️</button>
+            )}
+          </div>
+        </div>
+
+        {/* MOBILE: horizontally-scrollable tab bar (row 2). On sm+, tabs render inline in the nav row via sm:contents. */}
+        <div className="flex overflow-x-auto gap-1 pb-0.5 sm:contents">
+          {TAB_OPTIONS.map((tab) => {
+            const isActive = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => handleTabChange(tab.id)}
+                // MOBILE: shrink-0 + whitespace-nowrap prevent wrapping; min-h-[44px] for tap target
+                className={`shrink-0 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors min-h-[44px] sm:min-h-0 sm:px-3 sm:py-1.5 ${
+                  isActive
+                    ? 'bg-white text-black'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* DESKTOP: full-text upload + shop + builder + settings — hidden on mobile */}
+        <div className="ml-auto hidden items-center gap-3 sm:flex">
           <label
             htmlFor="personal-upload"
             className="cursor-pointer rounded-md border border-gray-600 px-3 py-1.5 text-sm text-gray-300 transition hover:border-white hover:text-white"
@@ -1197,6 +1265,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         </div>
       </nav>
 
+      {/* Drag-drop zone — full width on all screens */}
       <div
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -1210,10 +1279,14 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         Drag and drop an audio file here to upload into Personal. Then choose difficulty and Start to let AI analyze and create the beatmap.
       </div>
 
-      {/* ── Main area: songs LEFT ↔ difficulty RIGHT ── */}
-      <div className="flex flex-1 gap-10 lg:gap-20">
+      {/* ── Main area ──────────────────────────────────────────────────── */}
+      {/*
+        MOBILE: flex-col so song list is full width above difficulty picker.
+        Desktop (sm+): flex-row so difficulty picker sits as a right sidebar.
+      */}
+      <div className="flex flex-1 flex-col gap-6 sm:flex-row sm:gap-10 lg:gap-20">
 
-        {/* ── LEFT: Song list ── */}
+        {/* ── LEFT / TOP: Song list ── */}
         <section className="flex-1" style={{ overflow: 'visible' }}>
           {showsSongList && (
             <div className="mb-5 flex items-center gap-4">
@@ -1233,19 +1306,43 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           )}
 
           {activeTab === 'youtube' ? (
-            <div className="flex flex-col items-center justify-start gap-6 w-full">
-              <div className="flex gap-2">
-                <input value={ytQuery} onChange={(e) => setYtQuery(e.target.value)} placeholder="Search YouTube for songs..." className="rounded-md px-3 py-2 w-96 bg-game-panel/40 text-white" />
-                <button onClick={() => searchYouTube()} className="rounded-md bg-sky-500 px-3 py-2">Search</button>
+            // MOBILE: YouTube tab — full-width stacked layout
+            <div className="flex flex-col items-start justify-start gap-6 w-full">
+              {/* MOBILE: search input above button (stacked), both full-width */}
+              <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  value={ytQuery}
+                  onChange={(e) => setYtQuery(e.target.value)}
+                  placeholder="Search YouTube for songs..."
+                  // MOBILE: full width, 44px touch height
+                  className="w-full rounded-md px-3 py-2 bg-game-panel/40 text-white min-h-[44px]"
+                />
+                <button
+                  onClick={() => searchYouTube()}
+                  // MOBILE: full width, 44px touch height
+                  className="w-full rounded-md bg-sky-500 px-3 py-2 font-medium min-h-[44px] sm:w-auto"
+                >Search</button>
               </div>
 
               <div style={{ width: '100%', maxWidth: 760 }}>
                 <div className="text-sm text-gray-300">Search will open results on YouTube in a new tab (no in-page search due to CORS).</div>
                 <div className="mt-4 p-4 rounded-md bg-game-panel/30">
                   <div className="mb-2 text-sm text-gray-300">Or paste a YouTube link to auto-generate a beatmap (heuristic demo).</div>
-                  <div className="flex gap-2">
-                    <input value={analyzeUrl} onChange={(e) => setAnalyzeUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." className="rounded-md px-3 py-2 w-96 bg-game-panel/40 text-white" />
-                    <button onClick={() => analyzeYouTube()} disabled={analyzeLoading} className="rounded-md bg-emerald-500 px-3 py-2 text-black">{analyzeLoading ? 'Analyzing…' : 'Analyze'}</button>
+                  {/* MOBILE: analyze input above button (stacked), both full-width */}
+                  <div className="flex w-full flex-col gap-2 sm:flex-row">
+                    <input
+                      value={analyzeUrl}
+                      onChange={(e) => setAnalyzeUrl(e.target.value)}
+                      placeholder="https://www.youtube.com/watch?v=..."
+                      // MOBILE: full width, 44px touch height
+                      className="w-full rounded-md px-3 py-2 bg-game-panel/40 text-white min-h-[44px]"
+                    />
+                    <button
+                      onClick={() => analyzeYouTube()}
+                      disabled={analyzeLoading}
+                      // MOBILE: full width, 44px touch height
+                      className="w-full rounded-md bg-emerald-500 px-3 py-2 text-black min-h-[44px] sm:w-auto"
+                    >{analyzeLoading ? 'Analyzing…' : 'Analyze'}</button>
                   </div>
                   {analyzeResult && (
                     <div className="mt-3 text-sm text-gray-200">
@@ -1254,15 +1351,16 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                       <div><strong>Estimated BPM:</strong> {analyzeResult.bpm}</div>
                       <div className="mt-2">Generated notes: {Array.isArray(analyzeResult.notes) ? analyzeResult.notes.length : 0}</div>
 
-                      {/* Difficulty selector for YouTube songs */}
                       <div className="mt-3">
                         <div className="mb-1 text-xs text-gray-400 font-semibold uppercase tracking-wide">Difficulty</div>
+                        {/* MOBILE: flex-wrap lets the 5 difficulty buttons flow into 2 rows (3+2) */}
                         <div className="flex gap-2 flex-wrap">
                           {DIFFICULTIES.map((d) => (
                             <button
                               key={d.value}
                               onClick={() => setYtDifficulty(d.value)}
-                              className={`rounded-md px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition ${
+                              // MOBILE: 44px touch height
+                              className={`min-h-[44px] sm:min-h-0 rounded-md px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition ${
                                 ytDifficulty === d.value
                                   ? `${d.color} text-white border-2 border-white shadow-[0_0_8px_rgba(255,255,255,0.3)]`
                                   : 'bg-game-panel/60 text-gray-300 border border-gray-600 hover:border-white hover:text-white'
@@ -1273,22 +1371,29 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                           ))}
                         </div>
                       </div>
-                      
-                      <div className="flex gap-2 mt-4">
-                        <button 
-                          onClick={() => handlePlayYouTube()} 
+
+                      {/* MOBILE: action buttons stack vertically, all full-width */}
+                      <div className="flex flex-col gap-2 mt-4 sm:flex-row">
+                        <button
+                          onClick={() => handlePlayYouTube()}
                           disabled={playLoading}
-                          className="flex-1 rounded-md bg-sky-500 px-4 py-2 font-bold text-white hover:bg-sky-400 disabled:opacity-50"
+                          // MOBILE: full width, 44px touch height
+                          className="w-full rounded-md bg-sky-500 px-4 py-2 font-bold text-white hover:bg-sky-400 disabled:opacity-50 min-h-[44px]"
                         >
                           {playLoading ? 'Loading Audio...' : `▶ Play (${ytDifficulty.charAt(0).toUpperCase() + ytDifficulty.slice(1)})`}
                         </button>
                         <button
                           onClick={() => handleSaveYouTubeToPersonal()}
-                          className="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500 transition"
+                          // MOBILE: full width, 44px touch height
+                          className="w-full rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500 transition min-h-[44px] sm:w-auto"
                         >
                           💾 Save to Personal
                         </button>
-                        <a className="rounded-md bg-game-panel/50 px-3 py-2 text-sm text-blue-300 underline" href={URL.createObjectURL(new Blob([JSON.stringify(analyzeResult, null, 2)], { type: 'application/json' }))} download={`beatmap-${analyzeResult.videoId}.json`}>JSON</a>
+                        <a
+                          className="flex items-center justify-center rounded-md bg-game-panel/50 px-3 py-2 text-sm text-blue-300 underline min-h-[44px]"
+                          href={URL.createObjectURL(new Blob([JSON.stringify(analyzeResult, null, 2)], { type: 'application/json' }))}
+                          download={`beatmap-${analyzeResult.videoId}.json`}
+                        >JSON</a>
                       </div>
                     </div>
                   )}
@@ -1297,20 +1402,20 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                   {/* Placeholder: results are available via Piped search page */}
                 </ul>
               </div>
-
-              {/* Server-side generation removed: user will open Piped page to download audio and import manually */}
             </div>
           ) : activeTab === 'multiplayer' ? (
             <div className="flex items-center justify-center h-full min-h-[400px]">
               <MultiplayerPane />
             </div>
           ) : (
-            <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-8" style={{ maxHeight: '70vh' }}>
+            // MOBILE: single-column list; cards are full-width (max-w cap only on sm+)
+            <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-2 sm:pr-8" style={{ maxHeight: '70vh' }}>
               {sortedSongs.length === 0 ? (
                 <p className="text-sm text-gray-500">No songs in this tab yet.</p>
               ) : (
                 sortedSongs.map((song) => (
-                  <div key={song.id} className="relative max-w-[320px] w-full">
+                  // MOBILE: full width card; sm+ restores the 320px cap
+                  <div key={song.id} className="relative w-full sm:max-w-[320px]">
                     <button
                       onClick={() => handleSongSelect(song)}
                       className={`song-card ${song.id === selectedSongId ? 'song-card--selected' : ''} group relative rounded-xl border-2 bg-white px-5 py-5 text-left text-black shadow-sm w-full hover:shadow-lg hover:z-10`}
@@ -1330,7 +1435,6 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                         })()}
                       </div>
 
-                      {/* duration display bottom-right */}
                       {typeof songDurations[song.id] === 'number' && (
                         <div className="absolute right-4 bottom-3 text-sm text-gray-600">
                           {Math.floor(songDurations[song.id] / 60)}:{String(songDurations[song.id] % 60).padStart(2, '0')}
@@ -1358,15 +1462,20 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           )}
         </section>
 
-        {/* ── RIGHT: Difficulty + Start (only show when song selected) ── */}
+        {/* ── RIGHT / BOTTOM: Difficulty + Start ── */}
+        {/*
+          MOBILE: full-width panel below the song list.
+          Desktop (sm+): fixed 288px sidebar on the right.
+        */}
         {selectedSongId && (
-          <aside className="w-72 shrink-0" style={{ zIndex: 1 }}>
+          <aside className="w-full sm:w-72 sm:shrink-0" style={{ zIndex: 1 }}>
             <div className="flex items-center justify-between">
               <h2 className="mb-5 text-lg font-semibold text-white">Difficulty</h2>
               <div>
                 <button
                   onClick={() => setShowMods((s) => !s)}
-                  className="rounded-md border border-indigo-500 bg-indigo-500/10 px-3 py-1 text-sm text-indigo-200 hover:bg-indigo-500/20"
+                  // MOBILE: 44px touch target
+                  className="rounded-md border border-indigo-500 bg-indigo-500/10 px-3 py-1 text-sm text-indigo-200 hover:bg-indigo-500/20 min-h-[44px] sm:min-h-0"
                 >
                   Mods
                 </button>
@@ -1418,6 +1527,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               </div>
             )}
 
+            {/*
+              MOBILE: difficulty buttons are already in a flex-col, so each is a full-width
+              row with min-h-[44px] for comfortable touch.
+            */}
             <div className="flex flex-col gap-3">
               {DIFFICULTIES.map((d) => {
                 const isActive = d.value === selectedDifficulty;
@@ -1426,9 +1539,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                   <div key={d.value}>
                     <button
                       onClick={() => setSelectedDifficulty(d.value)}
+                      // MOBILE: 44px touch target
                       className={`
                         w-full rounded-xl border-2 px-5 py-4 text-left text-base font-bold uppercase tracking-wider text-white
-                        transition-all duration-200 ease-out
+                        transition-all duration-200 ease-out min-h-[44px]
                         hover:-translate-y-0.5 hover:shadow-md
                         ${isActive
                           ? `${d.color} border-white shadow-[0_0_12px_rgba(255,255,255,0.4)]`
@@ -1453,11 +1567,12 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               })}
             </div>
 
+            {/* MOBILE: 44px touch target on the Start Game button */}
             <button
               type="button"
               disabled={!canStart || isLoading}
               onClick={handleStartGame}
-              className="mt-8 w-full rounded-xl bg-emerald-500 px-5 py-4 text-base font-bold uppercase tracking-wide text-black transition hover:bg-emerald-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+              className="mt-8 w-full rounded-xl bg-emerald-500 px-5 py-4 text-base font-bold uppercase tracking-wide text-black transition hover:bg-emerald-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 min-h-[44px]"
               aria-label="Start game with selected song and difficulty"
               style={{ pointerEvents: (!canStart || isLoading) ? 'none' : 'auto' }}
             >
