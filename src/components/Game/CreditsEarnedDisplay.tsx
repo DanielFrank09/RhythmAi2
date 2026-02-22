@@ -6,12 +6,12 @@ interface Props {
   onAnimationComplete?: () => void;
 }
 
-let hasPlayedCreditsAnimation = false;
-
 export function CreditsEarnedDisplay({ creditsEarned, onAnimationComplete }: Props) {
   const [displayedCredits, setDisplayedCredits] = useState(0);
   const [showCoinDrop, setShowCoinDrop] = useState(false);
   const callbackCalledRef = useRef(false);
+  // Per-instance flag so each new GameOver mount plays the animation fresh.
+  const hasPlayedAnimationRef = useRef(false);
 
   useEffect(() => {
     callbackCalledRef.current = false;
@@ -22,7 +22,7 @@ export function CreditsEarnedDisplay({ creditsEarned, onAnimationComplete }: Pro
       return;
     }
 
-    if (hasPlayedCreditsAnimation) {
+    if (hasPlayedAnimationRef.current) {
       setShowCoinDrop(false);
       setDisplayedCredits(creditsEarned);
       if (!callbackCalledRef.current) {
@@ -52,7 +52,7 @@ export function CreditsEarnedDisplay({ creditsEarned, onAnimationComplete }: Pro
           if (intervalId !== null) {
             window.clearInterval(intervalId);
           }
-          hasPlayedCreditsAnimation = true;
+          hasPlayedAnimationRef.current = true;
           if (!callbackCalledRef.current) {
             callbackCalledRef.current = true;
             onAnimationComplete?.();

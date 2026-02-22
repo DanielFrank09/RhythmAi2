@@ -100,5 +100,7 @@ export function calculateCredits(result: GameResult): number {
   }
 
   // ── Final cap ────────────────────────────────────────────────────────────
-  return Math.min(Math.floor(Math.max(coins, 0)), 10);
+  // Use Math.ceil so fractional values like 0.24 still earn at least 1 coin,
+  // and guarantee a minimum of 1 coin for any run that passed all the guards.
+  return Math.min(Math.max(Math.ceil(coins), 1), 10);
 }
