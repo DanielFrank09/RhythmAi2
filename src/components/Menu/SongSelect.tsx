@@ -770,6 +770,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const demoAudioEngineRef = useRef<AudioEngine | null>(null);
   const demoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [demoPlayingSongId, setDemoPlayingSongId] = useState<string | null>(null);
+  const [demoIsPaused, setDemoIsPaused] = useState(false);
   const [showShop, setShowShop] = useState(false);
   const [showMods, setShowMods] = useState(false);
   const [modType, setModType] = useState<'none' | 'speed' | 'slow'>('none');
@@ -921,6 +922,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     demoAudioEngineRef.current?.dispose();
     demoAudioEngineRef.current = null;
     setDemoPlayingSongId(null);
+    setDemoIsPaused(false);
 
     try {
       // Create new demo engine
@@ -966,6 +968,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         demoAudioEngineRef.current = null;
         demoTimeoutRef.current = null;
         setDemoPlayingSongId(null);
+        setDemoIsPaused(false);
       }, 15000);
 
     } catch (error) {
@@ -973,6 +976,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       demoAudioEngineRef.current?.dispose();
       demoAudioEngineRef.current = null;
       setDemoPlayingSongId(null);
+      setDemoIsPaused(false);
     }
   }, []);
 
@@ -1659,6 +1663,64 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           </aside>
         )}
       </div>
+
+      {/* Demo Music Controls */}
+      {demoPlayingSongId && (
+        <div className="fixed bottom-4 left-4 z-50 flex items-center gap-3 rounded-full bg-black/80 px-4 py-2 backdrop-blur-md border border-white/20 shadow-lg">
+          <div className="flex flex-col">
+            <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider">Preview Playing</span>
+            <span className="text-xs text-white font-medium truncate max-w-[150px] sm:max-w-[200px]">
+              {songs.find(s => s.id === demoPlayingSongId)?.name || 'Unknown Song'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 ml-2">
+            <button
+              onClick={() => {
+                if (demoIsPaused) {
+                  demoAudioEngineRef.current?.play();
+                  setDemoIsPaused(false);
+                  if (demoTimeoutRef.current) clearTimeout(demoTimeoutRef.current);
+                  demoTimeoutRef.current = setTimeout(() => {
+                    demoAudioEngineRef.current?.stop();
+                    demoAudioEngineRef.current?.dispose();
+                    demoAudioEngineRef.current = null;
+                    setDemoPlayingSongId(null);
+                    setDemoIsPaused(false);
+                  }, 15000);
+                } else {
+                  demoAudioEngineRef.current?.pause();
+                  setDemoIsPaused(true);
+                  if (demoTimeoutRef.current) {
+                    clearTimeout(demoTimeoutRef.current);
+                    demoTimeoutRef.current = null;
+                  }
+                }
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-black hover:bg-gray-200 transition-colors"
+              aria-label={demoIsPaused ? "Play preview" : "Pause preview"}
+            >
+              {demoIsPaused ? '▶' : '⏸'}
+            </button>
+            <button
+              onClick={() => {
+                if (demoTimeoutRef.current) {
+                  clearTimeout(demoTimeoutRef.current);
+                  demoTimeoutRef.current = null;
+                }
+                demoAudioEngineRef.current?.stop();
+                demoAudioEngineRef.current?.dispose();
+                demoAudioEngineRef.current = null;
+                setDemoPlayingSongId(null);
+                setDemoIsPaused(false);
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-red-500/80 text-white hover:bg-red-500 transition-colors text-xs"
+              aria-label="Stop preview"
+            >
+              ⏹
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
