@@ -89,6 +89,8 @@ const PEER_SERVER_OPTIONS = {
 };
 
 // ICE server configuration
+// NOTE: Only STUN is used (free, reliable). For symmetric-NAT scenarios,
+// deploy a coturn TURN server and add its credentials here.
 const ICE_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -96,27 +98,8 @@ const ICE_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun3.l.google.com:19302' },
     { urls: 'stun:stun4.l.google.com:19302' },
-    {
-      urls: 'turn:openrelay.metered.ca:80',
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
-    {
-      urls: 'turn:openrelay.metered.ca:443',
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
-    {
-      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
-    {
-      urls: 'turns:openrelay.metered.ca:443?transport=tcp',
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
   ],
+  iceCandidatePoolSize: 1,
 };
 
 /** Log ICE + signaling state changes on the underlying RTCPeerConnection */
@@ -175,6 +158,16 @@ function generateRoomCode(): string {
     code += chars[Math.floor(Math.random() * chars.length)];
   }
   return code;
+}
+
+/** Properly close a DataConnection and its underlying RTCPeerConnection */
+function closeConnection(conn: DataConnection | null): void {
+  if (!conn) return;
+  try {
+    const pc = (conn as any).peerConnection as RTCPeerConnection | undefined;
+    if (pc && pc.signalingState !== 'closed') pc.close();
+  } catch { /* ignore */ }
+  try { conn.close(); } catch { /* ignore */ }
 }
 
 /** Create a PeerJS Peer with explicit server config */
@@ -324,25 +317,27 @@ export class MultiplayerManager {
 
   /**
    * Host proactively tries to connect TO the guest's predictable peer ID.
-   * This is the key fix: if guest→host SDP fails, host→guest SDP may succeed.
-   * PeerJS signaling can drop messages in one direction but not the other.
+   * Delayed start: gives guest→host 10 seconds to work first.
+   * Only ONE active outgoing attempt at a time to prevent connection storms.
    */
   private startHostConnectPolling(): void {
     if (this.hostConnectTimer) return;
     const guestId = PEER_PREFIX + this.roomCode + GUEST_SUFFIX;
     let attemptNum = 0;
+    let activeConn: DataConnection | null = null;
 
-    console.log('[MP] HOST: Will periodically try connecting to guest at:', guestId);
+    console.log('[MP] HOST: Will try connecting to guest at:', guestId, '(after 10s delay)');
 
-    this.hostConnectTimer = setInterval(() => {
-      // Stop polling once connected
-      if (this.handshakeComplete || !this.peer || this.peer.destroyed) {
+    const doAttempt = () => {
+      if (this.handshakeComplete || !this.peer || this.peer.destroyed || this.conn?.open) {
         this.stopHostConnectPolling();
         return;
       }
-      // Don't connect if we already have an open connection being processed
-      if (this.conn?.open) {
-        return;
+
+      // Close previous attempt cleanly before creating a new one
+      if (activeConn) {
+        closeConnection(activeConn);
+        activeConn = null;
       }
 
       attemptNum++;
@@ -350,29 +345,30 @@ export class MultiplayerManager {
 
       try {
         const conn = this.peer!.connect(guestId, { serialization: 'json' });
+        activeConn = conn;
         monitorICE(conn, `HOST→GUEST[#${attemptNum}]`);
 
-        // Give this connection attempt 8s to open
+        // Per-attempt timeout: 12s for ICE to complete
         const timer = setTimeout(() => {
-          if (!conn.open) {
+          if (!conn.open && activeConn === conn) {
             console.log(`[MP] HOST: Proactive attempt #${attemptNum} timed out`);
-            try { conn.close(); } catch { /* ignore */ }
+            closeConnection(conn);
+            activeConn = null;
           }
-        }, 8000);
+        }, 12000);
 
         conn.on('open', () => {
           clearTimeout(timer);
           if (this.handshakeComplete) {
-            // Already connected via the other direction
-            conn.close();
+            closeConnection(conn);
             return;
           }
           console.log(`[MP] HOST: ✓ Proactive connection to guest OPENED (attempt #${attemptNum})`);
-          // Replace any pending connection
           if (this.conn && this.conn !== conn) {
-            try { this.conn.close(); } catch { /* ignore */ }
+            closeConnection(this.conn);
           }
           this.conn = conn;
+          activeConn = null;
           this.setupDataChannel();
           this.send({ type: 'ping' });
           this.stopHostConnectPolling();
@@ -381,15 +377,24 @@ export class MultiplayerManager {
         conn.on('error', (err) => {
           clearTimeout(timer);
           console.warn(`[MP] HOST: Proactive attempt #${attemptNum} error:`, err.type, err.message);
+          if (activeConn === conn) activeConn = null;
         });
       } catch (e) {
         console.warn(`[MP] HOST: Proactive connect failed:`, (e as Error).message);
       }
-    }, 3000); // Try every 3 seconds
+    };
+
+    // Delay first attempt by 10s, then retry every 10s (one at a time)
+    this.hostConnectTimer = setTimeout(() => {
+      if (this.handshakeComplete || !this.peer || this.peer.destroyed) return;
+      doAttempt();
+      this.hostConnectTimer = setInterval(() => doAttempt(), 10000);
+    }, 10000);
   }
 
   private stopHostConnectPolling(): void {
     if (this.hostConnectTimer) {
+      clearTimeout(this.hostConnectTimer); // works for both setTimeout and setInterval
       clearInterval(this.hostConnectTimer);
       this.hostConnectTimer = null;
     }
@@ -415,7 +420,7 @@ export class MultiplayerManager {
       // Replace any prior pending connection
       if (this.conn) {
         console.warn('[MP] HOST: Replacing stale pending connection');
-        try { this.conn.close(); } catch { /* ignore */ }
+        closeConnection(this.conn);
         this.conn = null;
       }
       this.conn = conn;
@@ -427,7 +432,7 @@ export class MultiplayerManager {
         if (!openHandled && !conn.open) {
           console.warn('[MP] HOST: Incoming connection timeout (20s)');
           openHandled = true;
-          conn.close();
+          closeConnection(conn);
           if (this.conn === conn) this.conn = null;
         }
       }, 20000);
@@ -437,6 +442,7 @@ export class MultiplayerManager {
         openHandled = true;
         clearTimeout(openTimeout);
         console.log('[MP] HOST: ✓ Incoming connection OPENED from:', conn.peer);
+        this.stopHostConnectPolling();
         this.setupDataChannel();
         this.send({ type: 'ping' });
       };
@@ -536,8 +542,18 @@ export class MultiplayerManager {
         console.log('[MP] GUEST: Peer opened with ID:', id);
 
         // === DIRECTION 1: Guest listens for HOST connecting TO us ===
+        // Track the single active outgoing connection to prevent storm
+        let activeOutgoing: DataConnection | null = null;
+
+        // === DIRECTION 1: Guest listens for HOST connecting TO us ===
         peer.on('connection', (incomingConn) => {
           console.log('[MP] GUEST: ◀ Incoming connection from:', incomingConn.peer);
+
+          // Stop outgoing attempts while we have an incoming
+          if (connectTimer) { clearInterval(connectTimer); connectTimer = null; }
+          closeConnection(activeOutgoing);
+          activeOutgoing = null;
+
           monitorICE(incomingConn, 'GUEST◀HOST');
 
           incomingConn.on('open', () => {
@@ -545,6 +561,17 @@ export class MultiplayerManager {
           });
           incomingConn.on('error', (err) => {
             console.warn('[MP] GUEST: Incoming connection error:', err.message);
+            // Resume outgoing attempts if incoming failed
+            if (!settled && generation === this.joinGeneration && !this.handshakeComplete && !connectTimer) {
+              tryConnect();
+              connectTimer = setInterval(() => {
+                if (settled || generation !== this.joinGeneration || this.handshakeComplete) {
+                  if (connectTimer) { clearInterval(connectTimer); connectTimer = null; }
+                  return;
+                }
+                tryConnect();
+              }, 8000);
+            }
           });
         });
 
@@ -552,48 +579,43 @@ export class MultiplayerManager {
         const tryConnect = () => {
           if (settled || generation !== this.joinGeneration || this.handshakeComplete) return;
 
+          // Close previous outgoing cleanly — only ONE at a time
+          closeConnection(activeOutgoing);
+          activeOutgoing = null;
+
           connectAttempt++;
-          console.log(`[MP] GUEST: ▶ Outgoing connect attempt #${connectAttempt} to ${hostId}`);
+          const attemptCapture = connectAttempt;
+          console.log(`[MP] GUEST: ▶ Outgoing connect attempt #${attemptCapture} to ${hostId}`);
 
           try {
             const conn = peer.connect(hostId, { serialization: 'json' });
-            monitorICE(conn, `GUEST▶HOST[#${connectAttempt}]`);
+            activeOutgoing = conn;
+            monitorICE(conn, `GUEST▶HOST[#${attemptCapture}]`);
 
-            // Log signaling state periodically
-            const attemptCapture = connectAttempt;
-            const stateLog = setInterval(() => {
-              if (settled || generation !== this.joinGeneration) { clearInterval(stateLog); return; }
-              const pc = (conn as any).peerConnection as RTCPeerConnection | undefined;
-              if (pc) {
-                console.log(`[MP] GUEST: Attempt #${attemptCapture} signaling: ${pc.signalingState}, ICE: ${pc.iceConnectionState}, conn: ${pc.connectionState}`);
-              }
-            }, 3000);
-
-            // Per-attempt timeout: close after 10s if not open
+            // Per-attempt timeout: 12s for ICE to complete
             const attemptTimeout = setTimeout(() => {
-              clearInterval(stateLog);
-              if (!conn.open) {
-                const pc = (conn as any).peerConnection as RTCPeerConnection | undefined;
-                console.log(`[MP] GUEST: Attempt #${attemptCapture} timed out. Signaling: ${pc?.signalingState}, ICE: ${pc?.iceConnectionState}`);
-                try { conn.close(); } catch { /* ignore */ }
+              if (!conn.open && activeOutgoing === conn) {
+                console.log(`[MP] GUEST: Attempt #${attemptCapture} timed out`);
+                closeConnection(conn);
+                if (activeOutgoing === conn) activeOutgoing = null;
               }
-            }, 10000);
+            }, 12000);
 
             conn.on('open', () => {
               clearTimeout(attemptTimeout);
-              clearInterval(stateLog);
+              if (activeOutgoing === conn) activeOutgoing = null;
               onAnyConnectionOpen(conn, `GUEST→HOST (outgoing #${attemptCapture})`);
             });
 
             conn.on('error', (err) => {
               clearTimeout(attemptTimeout);
-              clearInterval(stateLog);
               console.warn(`[MP] GUEST: Outgoing attempt #${attemptCapture} error:`, err.type, err.message);
+              if (activeOutgoing === conn) activeOutgoing = null;
             });
 
             conn.on('close', () => {
               clearTimeout(attemptTimeout);
-              clearInterval(stateLog);
+              if (activeOutgoing === conn) activeOutgoing = null;
             });
           } catch (e) {
             console.warn(`[MP] GUEST: Connect attempt #${connectAttempt} threw:`, (e as Error).message);
@@ -603,14 +625,14 @@ export class MultiplayerManager {
         // First attempt immediately
         tryConnect();
 
-        // Retry every 4 seconds with the SAME peer (fast retries, just resend SDP offer)
+        // Retry every 8 seconds — one connection at a time, give ICE time to work
         connectTimer = setInterval(() => {
           if (settled || generation !== this.joinGeneration || this.handshakeComplete) {
             if (connectTimer) { clearInterval(connectTimer); connectTimer = null; }
             return;
           }
           tryConnect();
-        }, 4000);
+        }, 8000);
       });
 
       peer.on('error', (err) => {
@@ -629,24 +651,34 @@ export class MultiplayerManager {
           fallbackPeer.on('open', (id) => {
             if (settled || generation !== this.joinGeneration) return;
             console.log('[MP] GUEST: Fallback peer opened with ID:', id);
+            let fbActive: DataConnection | null = null;
             // Only do outgoing connections (host can't find us)
             const tryFallbackConnect = () => {
               if (settled || generation !== this.joinGeneration || this.handshakeComplete) return;
+              closeConnection(fbActive);
+              fbActive = null;
               connectAttempt++;
-              console.log(`[MP] GUEST: ▶ Fallback connect attempt #${connectAttempt} to ${hostId}`);
+              const cap = connectAttempt;
+              console.log(`[MP] GUEST: ▶ Fallback connect attempt #${cap} to ${hostId}`);
               try {
                 const conn = fallbackPeer.connect(hostId, { serialization: 'json' });
-                monitorICE(conn, `GUEST▶HOST[fb#${connectAttempt}]`);
+                fbActive = conn;
+                monitorICE(conn, `GUEST▶HOST[fb#${cap}]`);
                 const timeout = setTimeout(() => {
-                  if (!conn.open) try { conn.close(); } catch { /* ignore */ }
-                }, 10000);
+                  if (!conn.open && fbActive === conn) {
+                    closeConnection(conn);
+                    fbActive = null;
+                  }
+                }, 12000);
                 conn.on('open', () => {
                   clearTimeout(timeout);
-                  onAnyConnectionOpen(conn, `GUEST→HOST (fallback #${connectAttempt})`);
+                  if (fbActive === conn) fbActive = null;
+                  onAnyConnectionOpen(conn, `GUEST→HOST (fallback #${cap})`);
                 });
                 conn.on('error', (err2) => {
                   clearTimeout(timeout);
                   console.warn('[MP] GUEST: Fallback conn error:', err2.type, err2.message);
+                  if (fbActive === conn) fbActive = null;
                 });
               } catch { /* ignore */ }
             };
@@ -657,7 +689,7 @@ export class MultiplayerManager {
                 return;
               }
               tryFallbackConnect();
-            }, 4000);
+            }, 8000);
           });
           fallbackPeer.on('error', (e2) => {
             if (settled || generation !== this.joinGeneration) return;
@@ -858,7 +890,7 @@ export class MultiplayerManager {
     this.joinGeneration++; // cancel any in-flight join attempts
     this.stopScoreSync();
     this.stopHostConnectPolling();
-    this.conn?.close();
+    closeConnection(this.conn);
     this.conn = null;
     this.peer?.destroy();
     this.peer = null;
