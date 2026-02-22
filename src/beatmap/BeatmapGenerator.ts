@@ -485,15 +485,15 @@ export class BeatmapGenerator {
 
         // Floors raised — even quiet sections stay fast; peaks go higher
         let minClamp = 0.88;
-        let maxClamp = 1.80;
+        let maxClamp = 1.65;
         if (difficulty === 'hard') {
           minClamp = 0.95;
-          maxClamp = 2.00; // let beat drops really punch
+          maxClamp = 1.85; // let beat drops really punch
           const allowDeepDip = ratio < 0.5 && strengthDelta < -0.15;
           if (!allowDeepDip && mult < 1.00) mult = 1.00;
         } else if (difficulty === 'extreme' || difficulty === 'deadly') {
           minClamp = 0.92;
-          maxClamp = 1.90;
+          maxClamp = 1.75;
         }
 
         // Clamp to allowed range
