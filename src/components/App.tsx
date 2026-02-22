@@ -1243,6 +1243,7 @@ export function App() {
     builtNotes: BeatmapNote[],
     songId: string,
     songName: string,
+    speedMap?: Array<{ time: number; multiplier: number }>,
   ) => {
     try {
       isBuilderTestRef.current = false;
@@ -1298,6 +1299,9 @@ export function App() {
       gameEngine.setGhostKeyEnabled(ghostKeyEnabled);
 
       gameEngine.loadBeatmap(builtNotes);
+      if (speedMap?.length) {
+        try { gameEngine.setSpeedMap(speedMap); } catch {}
+      }
 
       setScore({ ...INITIAL_SCORE });
       setProgress(0);
@@ -1389,6 +1393,9 @@ export function App() {
       gameEngine.setGhostKeyEnabled(ghostKeyEnabled);
 
       gameEngine.loadBeatmap(mapData.notes);
+      if (mapData.speedMap?.length) {
+        try { gameEngine.setSpeedMap(mapData.speedMap); } catch {}
+      }
 
       setScore({ ...INITIAL_SCORE });
       setProgress(0);

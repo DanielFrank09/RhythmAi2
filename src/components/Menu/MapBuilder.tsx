@@ -258,6 +258,13 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   const [importCode, setImportCode] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
 
+  /* ── Speed changes map ── */
+  const [speedMap, setSpeedMap] = useState<Array<{ time: number; multiplier: number }>>(
+    () => [...(editingMap?.speedMap ?? [])].sort((a, b) => a.time - b.time),
+  );
+  const speedMapRef = useRef<Array<{ time: number; multiplier: number }>>(editingMap?.speedMap ?? []);
+  const [showSpeedPanel, setShowSpeedPanel] = useState(false);
+
   /* ── NEW: Tap mode (real-time D/F/J/K placement) ── */
   const [tapMode, setTapMode] = useState(false);
 
@@ -370,6 +377,10 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   useEffect(() => {
     notesRef.current = notes;
   }, [notes]);
+
+  useEffect(() => {
+    speedMapRef.current = speedMap;
+  }, [speedMap]);
 
   useEffect(() => {
     playbackTimeRef.current = playbackTime;
@@ -623,6 +634,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
           notes: notesRef.current,
           audioFile,
           duration,
+          speedMap: speedMapRef.current,
           createdAt: editingMap?.createdAt ?? Date.now(),
           updatedAt: Date.now(),
           isFinished: false,
@@ -995,6 +1007,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       notes: [...notes].sort((a, b) => a.time - b.time),
       audioFile,
       duration,
+      speedMap: [...speedMap],
       createdAt: editingMap?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
       isFinished: editingMap?.isFinished ?? false,
@@ -1080,6 +1093,28 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
     [totalWidth],
   );
 
+  /* ── Speed Map handlers ── */
+  const addSpeedPoint = useCallback(() => {
+    const t = Math.round(playbackTime * 100) / 100;
+    setSpeedMap((prev) => {
+      if (prev.some((p) => Math.abs(p.time - t) < 0.05)) return prev;
+      return [...prev, { time: t, multiplier: 1.0 }].sort((a, b) => a.time - b.time);
+    });
+    setShowSpeedPanel(true);
+  }, [playbackTime]);
+
+  const removeSpeedPoint = useCallback((idx: number) => {
+    setSpeedMap((prev) => prev.filter((_, i) => i !== idx));
+  }, []);
+
+  const updateSpeedPoint = useCallback((idx: number, field: 'time' | 'multiplier', val: number) => {
+    setSpeedMap((prev) => {
+      const next = prev.map((p, i) => i === idx ? { ...p, [field]: val } : p);
+      if (field === 'time') return [...next].sort((a, b) => a.time - b.time);
+      return next;
+    });
+  }, []);
+
   /* ── Save / Finish ── */
   const handleSave = useCallback(async () => {
     if (!audioFile) return;
@@ -1089,6 +1124,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       notes,
       audioFile,
       duration,
+      speedMap: speedMapRef.current,
       createdAt: editingMap?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
       isFinished: false,
@@ -1112,6 +1148,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       notes,
       audioFile,
       duration,
+      speedMap: speedMapRef.current,
       createdAt: editingMap?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
       isFinished: true,
@@ -1468,6 +1505,69 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
           <button onClick={() => setTapMode(false)} style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 14 }}>✕</button>
         </div>
       )}
+
+      {/* ── Speed Changes Panel ── */}
+      <div style={{ display: 'flex', flexDirection: 'column', background: 'rgba(0,0,0,0.35)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px' }}>
+          <button
+            className="builder-toolbar-btn"
+            style={{ fontSize: 12, padding: '2px 8px' }}
+            onClick={() => setShowSpeedPanel((s) => !s)}
+          >
+            🏎 Speed Changes ({speedMap.length}) {showSpeedPanel ? '▲' : '▼'}
+          </button>
+          <button
+            className="builder-toolbar-btn"
+            style={{ fontSize: 12, padding: '2px 8px', color: '#86efac' }}
+            onClick={addSpeedPoint}
+            title="Add a speed change point at the current playhead position"
+          >
+            ⊕ Add at {formatTime(playbackTime)}
+          </button>
+        </div>
+        {showSpeedPanel && (
+          <div style={{ padding: '4px 10px 8px', display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 180, overflowY: 'auto' }}>
+            {speedMap.length === 0 ? (
+              <span style={{ fontSize: 11, color: '#64748b', fontStyle: 'italic' }}>
+                No speed changes yet. Press play and click "⊕ Add at …" to place a speed change at the current time.
+              </span>
+            ) : (
+              speedMap.map((pt, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    type="number"
+                    min={0}
+                    max={duration}
+                    step={0.01}
+                    value={pt.time}
+                    onChange={(e) => updateSpeedPoint(i, 'time', Math.max(0, Math.min(duration, Number(e.target.value))))}
+                    style={{ width: 62, fontSize: 11, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 4, color: '#e2e8f0', padding: '2px 4px', textAlign: 'center' }}
+                    title="Time (seconds)"
+                  />
+                  <span style={{ fontSize: 10, color: '#94a3b8', minWidth: 32 }}>{formatTime(pt.time)}</span>
+                  <input
+                    type="range"
+                    min={0.25}
+                    max={2.0}
+                    step={0.05}
+                    value={pt.multiplier}
+                    onChange={(e) => updateSpeedPoint(i, 'multiplier', Number(e.target.value))}
+                    style={{ flex: 1, accentColor: pt.multiplier > 1 ? '#f59e0b' : pt.multiplier < 1 ? '#60a5fa' : '#94a3b8' }}
+                  />
+                  <span style={{ fontSize: 12, minWidth: 40, color: pt.multiplier > 1 ? '#f59e0b' : pt.multiplier < 1.0 ? '#60a5fa' : '#94a3b8', fontWeight: 600 }}>
+                    {pt.multiplier.toFixed(2)}x
+                  </span>
+                  <button
+                    onClick={() => removeSpeedPoint(i)}
+                    style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 14, padding: '0 2px', lineHeight: 1 }}
+                    title="Remove this speed point"
+                  >✕</button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
 
       {/* ── Minimap ── */}
       <div className="builder-minimap-container" title="Click to navigate">

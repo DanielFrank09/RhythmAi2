@@ -151,7 +151,7 @@ interface SongSelectProps {
     youtubeVideoId?: string,
     externalSpeedMap?: Array<{ time: number; multiplier: number }>
   ) => void;
-  onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string) => void;
+  onStartBuiltMap?: (file: File, notes: import('../../beatmap/BeatmapGenerator').BeatmapNote[], songId: string, songName: string, speedMap?: Array<{ time: number; multiplier: number }>) => void;
   onEditBuiltMap?: (mapData: BuiltMapData) => void;
   menuLightMode?: boolean;
   isLoading: boolean;
@@ -829,6 +829,12 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     return map;
   }, [builtMaps]);
 
+  const builtSpeedMapLookup = useMemo<Map<string, Array<{ time: number; multiplier: number }>>>(() => {
+    const map = new Map<string, Array<{ time: number; multiplier: number }>>();
+    builtMaps.forEach((m) => { if (m.speedMap?.length) map.set(m.id, m.speedMap); });
+    return map;
+  }, [builtMaps]);
+
   const builtMapLookup = useMemo<Map<string, BuiltMapData>>(() => {
     const map = new Map<string, BuiltMapData>();
     builtMaps.forEach((m) => map.set(m.id, m));
@@ -1060,7 +1066,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     if (selectedIsBuilt && selectedSong.file && onStartBuiltMap) {
       const builtNotes = builtNotesLookup.get(selectedSong.id);
       if (builtNotes) {
-        onStartBuiltMap(selectedSong.file, builtNotes, selectedSong.id, selectedSong.name);
+        onStartBuiltMap(selectedSong.file, builtNotes, selectedSong.id, selectedSong.name, builtSpeedMapLookup.get(selectedSong.id));
         return;
       }
     }
@@ -1110,7 +1116,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         console.error('Error loading song:', error);
       }
     }
-  }, [onStartGame, onStartBuiltMap, selectedDifficulty, selectedSong, selectedIsBuilt, builtNotesLookup, autoModEnabled, modType, modValue]);
+  }, [onStartGame, onStartBuiltMap, selectedDifficulty, selectedSong, selectedIsBuilt, builtNotesLookup, builtSpeedMapLookup, autoModEnabled, modType, modValue]);
 
   const handleRenamePersonalSong = useCallback((songId: string) => {
     setPersonalSongs((prev) => {

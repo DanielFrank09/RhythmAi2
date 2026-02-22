@@ -11,6 +11,8 @@ export interface BuiltMapData {
   createdAt: number;
   updatedAt: number;
   isFinished: boolean;
+  /** Optional per-map speed change points authored in the map builder. */
+  speedMap?: Array<{ time: number; multiplier: number }>;
 }
 
 /* ── IndexedDB helpers for builder drafts ─────────────────────────────── */
