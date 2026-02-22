@@ -207,6 +207,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   const [activeTab, setActiveTab] = useState<SongTab>('builtin');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty | null>(null);
+  const difficultyPanelRef = useRef<HTMLElement>(null); // MOBILE: scroll difficulty panel into view
   const [personalSongs, setPersonalSongs] = useState<SongEntry[]>([]);
   const [builtMaps, setBuiltMaps] = useState<BuiltMapData[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -961,6 +962,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
       setLastPlayedMap(next);
       localStorage.setItem('rhythm_last_played', JSON.stringify(next));
     } catch {}
+    // MOBILE: scroll difficulty panel into view after React re-renders the aside
+    requestAnimationFrame(() => {
+      difficultyPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
   }, [playDemo, lastPlayedMap]);
 
   const addPersonalFiles = useCallback((files: File[]) => {
@@ -1114,7 +1119,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   /* ── Render ────────────────────────────────────────────────────────── */
   return (
     // MOBILE: tighter horizontal padding on small screens
-    <div className={`menu-root ${menuLightMode ? 'menu-root--light' : ''} flex min-h-screen w-full flex-col bg-game-bg px-3 py-4 sm:px-6 sm:py-6 md:px-10 lg:px-16`}>
+    <div className={`menu-root ${menuLightMode ? 'menu-root--light' : ''} flex min-h-screen w-full flex-col bg-game-bg px-3 py-4 sm:px-6 sm:py-6 md:px-10 lg:px-16 overflow-y-auto`}>
 
       {/* ── Top bar ────────────────────────────────────────────────────── */}
       {/*
@@ -1408,8 +1413,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               <MultiplayerPane />
             </div>
           ) : (
-            // MOBILE: single-column list; cards are full-width (max-w cap only on sm+)
-            <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-2 sm:pr-8" style={{ maxHeight: '70vh' }}>
+            // MOBILE: cap song list at 40vh so difficulty panel is visible below; desktop keeps 70vh
+            <div className="song-list flex flex-col gap-4 overflow-y-auto overflow-x-visible pr-2 sm:pr-8" style={{ maxHeight: isMobile ? '40vh' : '70vh' }}>
               {sortedSongs.length === 0 ? (
                 <p className="text-sm text-gray-500">No songs in this tab yet.</p>
               ) : (
@@ -1468,7 +1473,7 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           Desktop (sm+): fixed 288px sidebar on the right.
         */}
         {selectedSongId && (
-          <aside className="w-full sm:w-72 sm:shrink-0" style={{ zIndex: 1 }}>
+          <aside ref={difficultyPanelRef} className="w-full sm:w-72 sm:shrink-0" style={{ zIndex: 1 }}>
             <div className="flex items-center justify-between">
               <h2 className="mb-5 text-lg font-semibold text-white">Difficulty</h2>
               <div>
