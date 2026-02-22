@@ -698,8 +698,8 @@ export class BeatmapGenerator {
     }
     
     // Choose pattern based on beat strength and RNG seed
-    // 18 patterns for maximal variety and addictive feel
-    const patternChoice = Math.floor(rng() * 18);
+    // 28 patterns for maximal variety and addictive brain-tingling feel
+    const patternChoice = Math.floor(rng() * 28);
     
     let lane: number;
     
@@ -770,7 +770,6 @@ export class BeatmapGenerator {
           break;
           
         case 11: // Call-and-response (left side, then right side mirror)
-          // Creates a satisfying rhythmic conversation between hands
           lane = [0, 0, 1, 0, 3, 3, 2, 3, 0, 1, 0, 0, 3, 2, 3, 3][patternIndex16] % activeLanes;
           break;
           
@@ -794,8 +793,50 @@ export class BeatmapGenerator {
           lane = [0, 0, 1, 1, 2, 2, 3, 3, 3, 3, 2, 2, 1, 1, 0, 0][patternIndex16] % activeLanes;
           break;
           
-        default: // Pendulum swing (wide arcs for a flowing groove)
+        case 17: // Pendulum swing (wide arcs for a flowing groove)
           lane = [0, 1, 3, 2, 0, 2, 3, 1, 0, 1, 3, 2, 1, 3, 2, 0][patternIndex16] % activeLanes;
+          break;
+
+        // ── NEW brain-tingling patterns ──────────────────────────────────
+
+        case 18: // Dopamine rush — accelerating sweep that builds anticipation
+          lane = [0, 0, 1, 1, 2, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 3][patternIndex16] % activeLanes;
+          break;
+
+        case 19: // Mirror dance — left hand meets right hand symmetrically
+          lane = [0, 3, 0, 3, 1, 2, 1, 2, 3, 0, 3, 0, 2, 1, 2, 1][patternIndex16] % activeLanes;
+          break;
+
+        case 20: // Heartbeat v2 — irregular pulse like an excited heartbeat
+          lane = [1, 1, 2, 1, 1, 3, 2, 2, 0, 0, 1, 0, 0, 2, 3, 3][patternIndex16] % activeLanes;
+          break;
+
+        case 21: // Orbit — circular motion that loops hypnotically
+          lane = [0, 1, 3, 2, 0, 1, 3, 2, 0, 1, 3, 2, 0, 1, 3, 2][patternIndex16] % activeLanes;
+          break;
+
+        case 22: // Tension-release — cluster then spread, builds & releases
+          lane = [1, 2, 1, 2, 0, 1, 2, 3, 1, 2, 1, 2, 3, 2, 1, 0][patternIndex16] % activeLanes;
+          break;
+
+        case 23: // Shuffle groove — off-beat emphasis that makes you bob
+          lane = [0, 2, 0, 3, 1, 3, 1, 0, 2, 0, 2, 3, 1, 3, 0, 2][patternIndex16] % activeLanes;
+          break;
+
+        case 24: // Stutter step — repeated hits with sudden jumps (ASMR tingle)
+          lane = [0, 0, 0, 2, 3, 3, 3, 1, 2, 2, 2, 0, 1, 1, 1, 3][patternIndex16] % activeLanes;
+          break;
+
+        case 25: // Waterfall — cascading pours from one side to other
+          lane = [0, 0, 1, 0, 1, 2, 1, 2, 3, 2, 3, 3, 2, 3, 2, 1][patternIndex16] % activeLanes;
+          break;
+
+        case 26: // Pinball — bouncing unpredictably but satisfying
+          lane = [1, 3, 0, 2, 3, 1, 2, 0, 3, 0, 2, 1, 0, 3, 1, 2][patternIndex16] % activeLanes;
+          break;
+
+        default: // Climax pattern — builds inward then explodes out
+          lane = [0, 3, 1, 2, 1, 2, 1, 2, 0, 3, 0, 3, 0, 1, 2, 3][patternIndex16] % activeLanes;
           break;
       }
       
@@ -1182,6 +1223,21 @@ export class BeatmapGenerator {
       return Infinity;
     };
 
+    // Beat grid for snapping hold end-times to musical boundaries
+    const beatTimes = (fullDetectedBeats ?? []).map(b => b.time).sort((a, b) => a - b);
+    const snapToNearestBeat = (time: number, minTime: number): number => {
+      if (beatTimes.length === 0) return time;
+      let best = time;
+      let bestDist = Infinity;
+      for (const bt of beatTimes) {
+        if (bt < minTime) continue;
+        const d = Math.abs(bt - time);
+        if (d < bestDist) { bestDist = d; best = bt; }
+        if (bt > time + 0.3) break; // no need to search further
+      }
+      return bestDist < 0.2 ? best : time; // only snap if close enough
+    };
+
     // Sort sustains by start time for binary-search-like matching
     sustains.sort((a, b) => a.start - b.start);
 
@@ -1196,16 +1252,16 @@ export class BeatmapGenerator {
       const sustain = this.findSustainAt(sustains, note.time);
       if (!sustain) continue;
 
-      // Only convert to hold if the note is near the START of the sustain
-      // (within 0.5s). This prevents holds appearing at random positions
-      // in the middle of sustained segments where they feel disconnected.
-      if (note.time - sustain.start > 0.5) continue;
+      // Allow notes within the first 40% of the sustain (was 0.5s fixed)
+      // This catches notes that line up mid-sustain for better coverage
+      const maxEntry = Math.max(0.5, sustain.duration * 0.4);
+      if (note.time - sustain.start > maxEntry) continue;
 
       // Probabilistic: only convert `holdFraction` of qualifying notes
       if (rng() > profile.holdFraction) continue;
 
       // Don't create holds too close together
-      if (note.time < lastHoldEnd + 0.6) continue;
+      if (note.time < lastHoldEnd + 0.5) continue;
 
       // Calculate hold duration = remaining sustain from note's time to segment end
       let holdDuration = sustain.end - note.time;
@@ -1219,6 +1275,11 @@ export class BeatmapGenerator {
       if (maxDuration < 0.25) continue; // not enough room
 
       holdDuration = Math.min(holdDuration, maxDuration);
+
+      // Snap hold end to nearest beat for musical feel
+      const rawEnd = note.time + holdDuration;
+      const snappedEnd = snapToNearestBeat(rawEnd, note.time + 0.2);
+      holdDuration = Math.max(0.25, Math.min(snappedEnd - note.time, maxDuration));
 
       // Classify
       let holdType: HoldDuration;
@@ -1378,11 +1439,11 @@ export class BeatmapGenerator {
     if (notes.length < 8) return notes;
 
     const microFracByDiff: Record<string, number> = {
-      easy: 0.02,
-      medium: 0.05,
-      hard: 0.08,
-      extreme: 0.12,
-      deadly: 0.18,
+      easy: 0.04,
+      medium: 0.08,
+      hard: 0.14,
+      extreme: 0.20,
+      deadly: 0.28,
     };
     const microFrac = microFracByDiff[(Object.keys(DIFFICULTY_PROFILES) as string[]).find(k => DIFFICULTY_PROFILES[k as Difficulty] === profile) as string] ?? microFracByDiff.medium;
 
@@ -1435,7 +1496,7 @@ export class BeatmapGenerator {
 
     // 2) Alternating holds in tight same-lane sequences
     for (const [, arr] of laneTimes.entries()) {
-      if (arr.length < 4) continue;
+      if (arr.length < 3) continue;
       // Find runs where consecutive gaps are small
       let runStart = 0;
       for (let i = 1; i < arr.length; i++) {
@@ -1443,22 +1504,40 @@ export class BeatmapGenerator {
         if (gap <= 0.5) continue;
         // process run [runStart .. i-1]
         const runLen = i - runStart;
-        if (runLen >= 4) {
+        if (runLen >= 3) {
           // Convert every other note in this run to short holds probabilistically
           for (let j = runStart; j < i; j += 2) {
-            if (rng() > microFrac) continue;
+            if (rng() > microFrac * 1.5) continue;
             const idx = arr[j].idx;
             const note = result[idx];
             if (note.holdDuration) continue;
             const start = note.time;
-            const duration = 0.18 + rng() * 0.22; // 0.18-0.4s
+            const duration = 0.15 + rng() * 0.30; // 0.15-0.45s
             const next = arr[j + 1] ? arr[j + 1].time : Infinity;
-            if (next - start < 0.15) continue;
+            if (next - start < 0.12) continue;
             result[idx] = { ...note, holdDuration: Number(duration.toFixed(3)), holdType: duration <= 0.35 ? 'short' : 'medium' };
           }
         }
         runStart = i;
       }
+    }
+
+    // 3) Rhythmic "burst" micro-holds: in sections where energy spikes,
+    //    add quick holds that give a brain-tingling staccato feel
+    const sortedByTime = [...result].sort((a, b) => a.time - b.time);
+    for (let i = 2; i < sortedByTime.length - 2; i++) {
+      const note = sortedByTime[i];
+      if (note.holdDuration) continue;
+      // Check for local cluster (3+ notes within 0.6s)
+      const nearby = sortedByTime.filter(n => Math.abs(n.time - note.time) < 0.3).length;
+      if (nearby < 3) continue;
+      if (rng() > microFrac * 0.8) continue;
+      const idx = result.indexOf(note);
+      if (idx < 0) continue;
+      const dur = 0.12 + rng() * 0.18; // very short 0.12-0.30s burst holds
+      const nextInLane = result.find(n => n.lane === note.lane && n.time > note.time + 0.05);
+      if (nextInLane && nextInLane.time - note.time < dur + 0.1) continue;
+      result[idx] = { ...note, holdDuration: Number(dur.toFixed(3)), holdType: 'short' };
     }
 
     // Return sorted notes
