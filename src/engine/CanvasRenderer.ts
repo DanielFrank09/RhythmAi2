@@ -22,6 +22,14 @@ import {
   type RenderState,
   type RendererConfig,
 } from './types';
+import {
+  getCosmeticConfig,
+  drawHitFeedback,
+  NoteTrailRenderer,
+  HitZonePulseRenderer,
+  type ResolvedCosmetics,
+  type ActiveCosmetics,
+} from './cosmetics';
 
 // ── Defaults ─────────────────────────────────────────────────────────────────
 
@@ -63,6 +71,12 @@ export class CanvasRenderer {
   // Splash effect pool
   private splashes: Splash[] = [];
 
+  // ── Cosmetics ────────────────────────────────────────────────────────────
+  private cosmetics: ResolvedCosmetics | null = null;
+  private frameCounter = 0;
+  private noteTrailRenderer = new NoteTrailRenderer();
+  private hitZonePulseRenderer = new HitZonePulseRenderer();
+
   constructor(canvas: HTMLCanvasElement, config?: Partial<RendererConfig>) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d', { alpha: true });
@@ -97,6 +111,7 @@ export class CanvasRenderer {
       this.recalculateGeometry(w, h);
     }
 
+    this.frameCounter++;
     ctx.clearRect(0, 0, w, h);
 
     this.drawBackground(w, h);
@@ -106,10 +121,24 @@ export class CanvasRenderer {
     this.drawNotes(state);
     this.drawLanePressGlow(state);
     this.drawSplashes(state.songTime);
+    this.hitZonePulseRenderer.draw(ctx, state.songTime);
 
     if (state.gameState === GameState.PAUSED) {
       this.drawPauseOverlay(w, h);
     }
+  }
+
+  /**
+   * Update the active cosmetics configuration.
+   * Call whenever the player equips a new cosmetic.
+   */
+  setCosmetics(active: ActiveCosmetics): void {
+    this.cosmetics = getCosmeticConfig(active);
+  }
+
+  /** Get the CSS background string for menu/React layer. */
+  getCssBackground(): string {
+    return this.cosmetics?.background.cssBackground ?? 'linear-gradient(135deg, #1a0533, #0a1628, #0a0a0f)';
   }
 
   /** Queue a hit-splash effect at a lane position. */
@@ -120,6 +149,19 @@ export class CanvasRenderer {
       startTime: songTime,
       duration: 0.4,
     });
+
+    // Also trigger cosmetic hit-zone pulse
+    if (this.cosmetics) {
+      const laneX = this.laneXPositions[lane];
+      if (laneX !== undefined) {
+        this.hitZonePulseRenderer.trigger(
+          laneX + this.laneWidth / 2,
+          this.hitZoneY,
+          songTime,
+          this.cosmetics.hitZonePulse,
+        );
+      }
+    }
   }
 
   /** Return the CSS-pixel dimensions. */
@@ -166,6 +208,12 @@ export class CanvasRenderer {
     // show through by skipping the opaque background fill.
     if (this.useVideoBackground && this.backgroundVideo) {
       // Ensure canvas itself is transparent (alpha true set on context)
+      return;
+    }
+
+    // Cosmetic background takes priority over flat fill
+    if (this.cosmetics) {
+      this.cosmetics.background.canvasDraw(ctx, w, h, this.frameCounter);
       return;
     }
 
@@ -279,12 +327,23 @@ export class CanvasRenderer {
     const noteW = config.noteWidth;
     const noteH = config.noteHeight;
 
+    const trailSkin = this.cosmetics?.noteTrail ?? null;
+    const activeNoteIds = new Set<number>();
+
     for (const note of state.notes) {
       const laneX = this.laneXPositions[note.lane];
       if (laneX === undefined) continue;
 
       const cx = laneX + (laneWidth - noteW) / 2;
       const cy = note.y - noteH / 2;
+
+      // Record position for trail and track active ids
+      activeNoteIds.add(note.id);
+      if (note.state === NoteState.ACTIVE && trailSkin && trailSkin.style !== 'none') {
+        this.noteTrailRenderer.recordPosition(note.id, cx, note.y);
+        const laneColor = config.laneColors[note.lane % config.laneColors.length];
+        this.noteTrailRenderer.drawTrail(ctx, note.id, noteW, noteH, laneColor, trailSkin, this.frameCounter);
+      }
 
       let alpha = 1;
       let color = config.laneColors[note.lane % config.laneColors.length];
@@ -444,6 +503,9 @@ export class CanvasRenderer {
 
       ctx.restore();
     }
+
+    // Prune trail history for notes that are no longer rendered
+    this.noteTrailRenderer.pruneInactive(activeNoteIds);
   }
 
   private drawLanePressGlow(state: RenderState): void {
@@ -480,6 +542,7 @@ export class CanvasRenderer {
 
   private drawSplashes(songTime: number): void {
     const { ctx } = this;
+    const hitTextSkin = this.cosmetics?.hitText ?? null;
 
     this.splashes = this.splashes.filter(s => songTime - s.startTime < s.duration);
 
@@ -495,22 +558,28 @@ export class CanvasRenderer {
       const cx = laneX + this.laneWidth / 2;
       const cy = this.hitZoneY;
 
+      const text = splash.judgment === HitJudgment.PERFECT ? 'PERFECT' : 'GOOD';
+
+      // Use cosmetic hit-text renderer if available
+      if (hitTextSkin) {
+        drawHitFeedback(ctx, text, cx, cy - 25 * scale, alpha, hitTextSkin, elapsed);
+      } else {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+        ctx.font = 'bold 16px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = splash.judgment === HitJudgment.PERFECT ? '#ffd700' : '#90ee90';
+        ctx.fillText(text, 0, -25);
+        ctx.restore();
+      }
+
+      // Expanding ring (kept as base effect; cosmetic pulse layer adds on top)
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(cx, cy);
       ctx.scale(scale, scale);
-
-      // Text
-      ctx.font = 'bold 16px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = splash.judgment === HitJudgment.PERFECT ? '#ffd700' : '#90ee90';
-      ctx.fillText(
-        splash.judgment === HitJudgment.PERFECT ? 'PERFECT' : 'GOOD',
-        0,
-        -25,
-      );
-
-      // Expanding ring
       ctx.strokeStyle = splash.judgment === HitJudgment.PERFECT ? '#ffd700' : '#90ee90';
       ctx.lineWidth = 2;
       ctx.beginPath();

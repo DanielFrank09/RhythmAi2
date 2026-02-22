@@ -1,8 +1,11 @@
 import { useCallback, useMemo, useState, useEffect, useRef, type ChangeEvent, type DragEvent } from 'react';
 import { useIsMobile } from '../../hooks/useIsMobile'; // MOBILE: responsive breakpoint
 import type { Difficulty, BeatmapNote } from '../../beatmap/BeatmapGenerator';
+import { getRank } from '../../engine/RankSystem';
 import { loadBuilderMaps, deleteBuilderMap, type BuiltMapData } from './builderStorage';
 import ShopModal from './ShopModal';
+import { useFirestoreProfile } from '../../hooks/useFirestoreProfile';
+import { getBackgroundSkin } from '../../engine/cosmetics';
 import { AudioEngine } from '../../audio/AudioEngine';
 import { MultiplayerManager, type MultiplayerEvent } from '../../multiplayer/MultiplayerManager';
 
@@ -162,7 +165,7 @@ interface SongSelectProps {
   /** Shared MultiplayerManager instance from App */
   mpManager?: MultiplayerManager;
   /** Callback when multiplayer game should start (host & guest) */
-  onMultiplayerStart?: (songPath: string, songName: string, difficulty: Difficulty, role: 'host' | 'guest') => void;
+  onMultiplayerStart?: (songPathOrFile: string | File, songName: string, difficulty: Difficulty, role: 'host' | 'guest', startAt?: number) => void;
 }
 
 function fileNameToTitle(fileName: string): string {
@@ -204,6 +207,7 @@ const HARDEST_DIFFICULTY_STYLES: Record<Difficulty, string> = {
 export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuLightMode = false, isLoading, bestRecords, builtSongIds, onOpenSettings, onOpenBuilder, mpManager, onMultiplayerStart }: SongSelectProps) => {
   // MOBILE: returns true when viewport width < 768px
   const isMobile = useIsMobile();
+  const { balance, ownedItems, activeCosmetics, purchaseItem, equipItem } = useFirestoreProfile();
   const [activeTab, setActiveTab] = useState<SongTab>('builtin');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty | null>(null);
@@ -237,7 +241,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     const [chosenSongId, setChosenSongId] = useState<string | null>(null);
     const [mpDifficulty, setMpDifficulty] = useState<Difficulty>('medium');
     const [opponentConnected, setOpponentConnected] = useState(false);
-    const [guestSongInfo, setGuestSongInfo] = useState<{ songName: string; difficulty: Difficulty } | null>(null);
+    const [customMpFile, setCustomMpFile] = useState<File | null>(null);
+    const [guestSongInfo, setGuestSongInfo] = useState<{ songName: string; difficulty: Difficulty; isCustom?: boolean; customSongKey?: string } | null>(null);
     const [toast, setToast] = useState<string | null>(null);
 
     const showToast = (msg: string, ms = 3000) => {
@@ -266,16 +271,32 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         }
         if (event.kind === 'song-info') {
           // Guest received song info from host
-          setGuestSongInfo({ songName: event.data.songName, difficulty: event.data.difficulty as Difficulty });
+          setGuestSongInfo({
+            songName: event.data.songName,
+            difficulty: event.data.difficulty as Difficulty,
+            isCustom: event.data.isCustom,
+            customSongKey: event.data.customSongKey,
+          });
           // Auto-ready the guest
           mpManager.sendGuestReady();
         }
         if (event.kind === 'start-game') {
           // Guest: host started the game — trigger game start
           if (guestSongInfo && onMultiplayerStart) {
-            const builtIn = BUILT_IN_SONGS.find(s => s.name === guestSongInfo.songName);
-            if (builtIn?.path) {
-              onMultiplayerStart(builtIn.path, builtIn.name, guestSongInfo.difficulty, 'guest');
+            const { startAt } = event;
+            if (guestSongInfo.isCustom && guestSongInfo.customSongKey) {
+              // Download custom song from Firebase
+              mpManager.downloadCustomSong(guestSongInfo.customSongKey).then((file) => {
+                onMultiplayerStart(file, guestSongInfo.songName, guestSongInfo.difficulty, 'guest', startAt);
+              }).catch(err => {
+                console.error('Failed to download custom song:', err);
+                setError('Failed to download custom song from host.');
+              });
+            } else {
+              const builtIn = BUILT_IN_SONGS.find(s => s.name === guestSongInfo.songName);
+              if (builtIn?.path) {
+                onMultiplayerStart(builtIn.path, builtIn.name, guestSongInfo.difficulty, 'guest', startAt);
+              }
             }
           }
         }
@@ -340,24 +361,49 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     };
 
     const handleHostStart = async () => {
-      if (!mpManager || !chosenSongId) return;
+      if (!mpManager) return;
+
+      // Custom song path
+      if (customMpFile) {
+        try {
+          setConnecting(true);
+          const key = await mpManager.uploadCustomSong(customMpFile);
+          mpManager.sendSongInfo({
+            songName: customMpFile.name.replace(/\.[^.]+$/, ''),
+            difficulty: mpDifficulty,
+            fileSize: customMpFile.size,
+            isCustom: true,
+            customSongKey: key,
+          });
+          await new Promise(r => setTimeout(r, 600));
+          const startAt = mpManager.startGame();
+          setConnecting(false);
+          if (onMultiplayerStart) {
+            onMultiplayerStart(customMpFile, customMpFile.name.replace(/\.[^.]+$/, ''), mpDifficulty, 'host', startAt);
+          }
+        } catch (err) {
+          setConnecting(false);
+          setError((err as Error).message);
+        }
+        return;
+      }
+
+      // Built-in song path
+      if (!chosenSongId) return;
       const song = BUILT_IN_SONGS.find(s => s.id === chosenSongId);
       if (!song?.path) return;
 
-      // Send song info to guest
       mpManager.sendSongInfo({
         songName: song.name,
         difficulty: mpDifficulty,
-        fileSize: 0, // not needed for built-in
+        fileSize: 0,
       });
 
-      // Small delay to let guest receive info then start
-      await new Promise(r => setTimeout(r, 500));
-      mpManager.startGame();
+      await new Promise(r => setTimeout(r, 600));
+      const startAt = mpManager.startGame();
 
-      // Start local game
       if (onMultiplayerStart) {
-        onMultiplayerStart(song.path, song.name, mpDifficulty, 'host');
+        onMultiplayerStart(song.path, song.name, mpDifficulty, 'host', startAt);
       }
     };
 
@@ -400,13 +446,13 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                 {BUILT_IN_SONGS.map(song => (
                   <button
                     key={song.id}
-                    onClick={() => setChosenSongId(song.id)}
+                    onClick={() => { setChosenSongId(song.id); setCustomMpFile(null); }}
                     style={{
                       padding: '10px 16px',
                       borderRadius: 10,
-                      border: chosenSongId === song.id ? '2px solid #22c55e' : '2px solid #444',
-                      background: chosenSongId === song.id ? '#22c55e' : '#1a1a2e',
-                      color: chosenSongId === song.id ? '#000' : '#fff',
+                      border: chosenSongId === song.id && !customMpFile ? '2px solid #22c55e' : '2px solid #444',
+                      background: chosenSongId === song.id && !customMpFile ? '#22c55e' : '#1a1a2e',
+                      color: chosenSongId === song.id && !customMpFile ? '#000' : '#fff',
                       fontSize: 13,
                       fontWeight: 600,
                       cursor: 'pointer',
@@ -416,6 +462,31 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                     {song.name}
                   </button>
                 ))}
+              </div>
+
+              {/* Custom song upload */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <label style={{
+                  padding: '10px 20px', borderRadius: 10, background: customMpFile ? '#8b5cf6' : '#374151',
+                  color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', ...font,
+                }}>
+                  {customMpFile ? `✓ ${customMpFile.name}` : '📁 Upload Custom Song (MP3)'}
+                  <input
+                    type="file"
+                    accept="audio/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) { setCustomMpFile(f); setChosenSongId(null); }
+                    }}
+                  />
+                </label>
+                {customMpFile && (
+                  <button onClick={() => setCustomMpFile(null)} style={{ padding: '6px 12px', borderRadius: 8, background: '#ef4444', color: '#fff', fontSize: 12, ...font }}>Remove</button>
+                )}
+                {customMpFile && customMpFile.size > 8 * 1024 * 1024 && (
+                  <span style={{ color: '#ef4444', fontSize: 12 }}>File too large (max 8MB)</span>
+                )}
               </div>
 
               {/* Difficulty picker */}
@@ -441,19 +512,19 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               {/* Start button */}
               <button
                 onClick={handleHostStart}
-                disabled={!chosenSongId || !opponentConnected}
+                disabled={(!chosenSongId && !customMpFile) || !opponentConnected || connecting || (customMpFile != null && customMpFile.size > 8 * 1024 * 1024)}
                 style={{
                   padding: '16px 40px',
                   borderRadius: 999,
-                  background: (!chosenSongId || !opponentConnected) ? '#555' : '#22c55e',
-                  color: (!chosenSongId || !opponentConnected) ? '#999' : '#000',
+                  background: ((!chosenSongId && !customMpFile) || !opponentConnected || connecting) ? '#555' : '#22c55e',
+                  color: ((!chosenSongId && !customMpFile) || !opponentConnected || connecting) ? '#999' : '#000',
                   fontSize: 22,
                   fontWeight: 700,
-                  cursor: (!chosenSongId || !opponentConnected) ? 'not-allowed' : 'pointer',
+                  cursor: ((!chosenSongId && !customMpFile) || !opponentConnected || connecting) ? 'not-allowed' : 'pointer',
                   ...font,
                 }}
               >
-                {!opponentConnected ? 'Waiting for opponent...' : !chosenSongId ? 'Pick a song' : 'Start Game'}
+                {!opponentConnected ? 'Waiting for opponent...' : connecting ? 'Uploading song...' : (!chosenSongId && !customMpFile) ? 'Pick a song' : 'Start Game'}
               </button>
             </div>
           ) : (
@@ -1073,7 +1144,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   /* ── Render ────────────────────────────────────────────────────────── */
   return (
     // MOBILE: tighter horizontal padding on small screens
-    <div className={`menu-root ${menuLightMode ? 'menu-root--light' : ''} flex min-h-screen w-full flex-col bg-game-bg px-3 py-4 sm:px-6 sm:py-6 md:px-10 lg:px-16 overflow-y-auto`}>
+    <div
+      className={`menu-root ${menuLightMode ? 'menu-root--light' : ''} flex min-h-screen w-full flex-col px-3 py-4 sm:px-6 sm:py-6 md:px-10 lg:px-16 overflow-y-auto`}
+      style={{ background: getBackgroundSkin(activeCosmetics.background).cssBackground }}
+    >
 
       {/* ── Top bar ────────────────────────────────────────────────────── */}
       {/*
@@ -1121,17 +1195,25 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               />
             </label>
 
-            {(import.meta as any).env.DEV && (
-              <>
-                {/* MOBILE: Shop icon button */}
-                <button
-                  onClick={() => setShowShop((s) => !s)}
-                  className="flex h-11 w-11 items-center justify-center rounded-md border border-yellow-500 bg-yellow-500/10 text-base text-yellow-300"
-                  aria-label="Shop"
-                >🛒</button>
-                {showShop && <ShopModal onClose={() => setShowShop(false)} />}
-              </>
-            )}
+            <>
+              {/* MOBILE: Shop icon button */}
+              <button
+                onClick={() => setShowShop((s) => !s)}
+                className="flex h-11 w-11 items-center justify-center rounded-md border border-yellow-500 bg-yellow-500/10 text-base text-yellow-300"
+                aria-label="Shop"
+              >🛒</button>
+              {showShop && (
+                <ShopModal
+                  isOpen={showShop}
+                  onClose={() => setShowShop(false)}
+                  balance={balance}
+                  ownedItems={ownedItems}
+                  activeCosmetics={activeCosmetics}
+                  onPurchase={purchaseItem}
+                  onEquip={equipItem}
+                />
+              )}
+            </>
 
             {onOpenBuilder && (
               // MOBILE: Map Builder icon button
@@ -1192,17 +1274,25 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
             />
           </label>
 
-          {(import.meta as any).env.DEV && (
-            <>
-              <button
-                onClick={() => setShowShop((s) => !s)}
-                className="rounded-md border border-yellow-500 bg-yellow-500/10 px-3 py-1.5 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 hover:text-yellow-200"
-              >
-                🛒 Shop
-              </button>
-              {showShop && <ShopModal onClose={() => setShowShop(false)} />}
-            </>
-          )}
+          <>
+            <button
+              onClick={() => setShowShop((s) => !s)}
+              className="rounded-md border border-yellow-500 bg-yellow-500/10 px-3 py-1.5 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 hover:text-yellow-200"
+            >
+              🛒 Shop
+            </button>
+            {showShop && (
+              <ShopModal
+                isOpen={showShop}
+                onClose={() => setShowShop(false)}
+                balance={balance}
+                ownedItems={ownedItems}
+                activeCosmetics={activeCosmetics}
+                onPurchase={purchaseItem}
+                onEquip={equipItem}
+              />
+            )}
+          </>
 
           {onOpenBuilder && (
             <button
@@ -1372,26 +1462,56 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
               {sortedSongs.length === 0 ? (
                 <p className="text-sm text-gray-500">No songs in this tab yet.</p>
               ) : (
-                sortedSongs.map((song) => (
+                sortedSongs.map((song) => {
+                  // Precompute rank info for glow + badge
+                  const _record = bestRecords[song.id];
+                  const _hardest = getHardestClearedDifficulty(_record?.byDifficulty);
+                  const _hardestAccuracy = _hardest != null ? _record?.byDifficulty?.[_hardest]?.bestAccuracy : undefined;
+                  const _hardestRank = _hardestAccuracy !== undefined ? getRank(_hardestAccuracy) : null;
+                  const _GLOW_RANKS = new Set(['A', 'A+', 'S', 'SSS']);
+                  const _showGlow = _hardestRank != null && _GLOW_RANKS.has(_hardestRank.rank);
+
+                  return (
                   // MOBILE: full width card; sm+ restores the 320px cap
                   <div key={song.id} className="relative w-full sm:max-w-[320px]">
                     <button
                       onClick={() => handleSongSelect(song)}
                       className={`song-card ${song.id === selectedSongId ? 'song-card--selected' : ''} group relative rounded-xl border-2 bg-white px-5 py-5 text-left text-black shadow-sm w-full hover:shadow-lg hover:z-10`}
-                      style={{ minHeight: '80px', background: song.id === 'b22' ? '#000' : undefined, color: song.id === 'b22' ? '#fff' : undefined }}
+                      style={{
+                        minHeight: '80px',
+                        background: song.id === 'b22' ? '#000' : undefined,
+                        color: song.id === 'b22' ? '#fff' : undefined,
+                        ...(_showGlow ? {
+                          border: `4px solid ${_hardestRank!.color}`,
+                          boxShadow: `0 0 18px 5px ${_hardestRank!.color}99, 0 0 6px 2px ${_hardestRank!.color}66`,
+                        } : {}),
+                      }}
                       aria-pressed={song.id === selectedSongId}
                     >
                       <span className="block text-base font-black leading-tight pr-20" style={{ fontFamily: 'Comic Sans MS, Chalkboard SE, Comic Neue, cursive', color: 'inherit' }}>{song.name}</span>
                       <div className="mt-2 flex items-center gap-2 flex-wrap">
                         {(builtSongIds?.has(song.id)) && <span className="built-badge">Built</span>}
                         {demoPlayingSongId === song.id && <span className="demo-badge">▶️ DEMO</span>}
-                        {(() => {
-                          const record = bestRecords[song.id];
-                          const hardest = getHardestClearedDifficulty(record?.byDifficulty);
-                          return hardest ? (
-                            <span className={`inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${HARDEST_DIFFICULTY_STYLES[hardest]}`}>Hardest: {hardest}</span>
-                          ) : null;
-                        })()}
+                        {_hardest && (
+                          <>
+                            <span className={`inline-block rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${HARDEST_DIFFICULTY_STYLES[_hardest]}`}>Hardest: {_hardest}</span>
+                            {_hardestRank && (
+                              <span
+                                style={{
+                                  color: _hardestRank.color,
+                                  fontWeight: 900,
+                                  fontSize: '13px',
+                                  lineHeight: 1,
+                                  textShadow: `0 0 8px ${_hardestRank.color}, 0 0 3px ${_hardestRank.color}`,
+                                  letterSpacing: '0.05em',
+                                  ...(_hardestRank.rank === 'SSS' ? { background: _hardestRank.gradient, WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' } : {}),
+                                }}
+                              >
+                                {_hardestRank.rank}
+                              </span>
+                            )}
+                          </>
+                        )}
                       </div>
 
                       {typeof songDurations[song.id] === 'number' && (
@@ -1415,7 +1535,8 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
                       </div>
                     )}
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

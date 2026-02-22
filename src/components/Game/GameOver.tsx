@@ -1,8 +1,28 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import type { ScoreState } from '../../engine/types';
 import type { PlayerScore } from '../../multiplayer/MultiplayerManager';
+import { calculateCredits, type GameResult } from '../../utils/calculateCredits';
 import { RankDisplay } from './RankDisplay';
+import { CreditsEarnedDisplay } from './CreditsEarnedDisplay';
 import { useIsMobile } from '../../hooks/useIsMobile'; // MOBILE: responsive breakpoint
+
+const awardedResultKeys = new Set<string>();
+
+function getResultKey(result: GameResult): string {
+  if (result.resultId) return result.resultId;
+  return [
+    result.finalScore,
+    result.accuracy,
+    result.maxCombo,
+    result.hitRate,
+    result.perfects,
+    result.goods,
+    result.misses,
+    result.difficulty,
+    result.isAutoPlay,
+    result.completed,
+  ].join('|');
+}
 
 interface GameOverProps {
   score: ScoreState;
@@ -12,13 +32,47 @@ interface GameOverProps {
   isMultiplayer?: boolean;
   opponentScore?: PlayerScore | null;
   opponentFinished?: boolean;
+  gameResult?: GameResult | null;
+  addCredits?: (amount: number) => void | Promise<void>;
+  creditsBannerPersistent?: boolean;
 }
 
 export const GameOver = memo<GameOverProps>(({
   score, outcome, onRestart, onMainMenu,
   isMultiplayer, opponentScore, opponentFinished,
+  gameResult, addCredits, creditsBannerPersistent: _creditsBannerPersistent = true,
 }) => {
   const isMobile = useIsMobile(); // MOBILE: drives all ≤768px layout switches
+
+  const fallbackResult = useMemo<GameResult>(() => ({
+    finalScore: 0,
+    accuracy: 0,
+    maxCombo: 0,
+    hitRate: 0,
+    perfects: 0,
+    goods: 0,
+    misses: 0,
+    difficulty: 'easy',
+    isAutoPlay: false,
+    completed: false,
+    resultId: 'fallback',
+  }), []);
+
+  const effectiveResult = gameResult ?? fallbackResult;
+  const creditsEarned = useMemo(() => calculateCredits(effectiveResult), [effectiveResult]);
+
+  const handleCreditsAnimationComplete = () => {
+    if (!addCredits || creditsEarned <= 0) return;
+    const awardKey = getResultKey(effectiveResult);
+    if (awardedResultKeys.has(awardKey)) return;
+
+    awardedResultKeys.add(awardKey);
+    Promise.resolve(addCredits(creditsEarned)).catch((error: unknown) => {
+      awardedResultKeys.delete(awardKey);
+      console.error('Failed to award credits after animation', error);
+    });
+  };
+
   const totalNotes = score.judgments.perfect + score.judgments.good + score.judgments.miss;
   const hitRate = totalNotes > 0
     ? ((score.judgments.perfect + score.judgments.good) / totalNotes) * 100
@@ -115,6 +169,13 @@ export const GameOver = memo<GameOverProps>(({
   return (
     <div className="game-over">
       <h1 className="game-over__title">{outcome === 'lose' ? 'Lose' : 'Game Complete!'}</h1>
+
+      {gameResult && (
+        <CreditsEarnedDisplay
+          creditsEarned={creditsEarned}
+          onAnimationComplete={handleCreditsAnimationComplete}
+        />
+      )}
 
       <RankDisplay accuracy={score.accuracy} />
 

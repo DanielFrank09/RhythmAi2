@@ -5,11 +5,12 @@ import { AudioEngineEvent } from '../audio/types';
 import { BeatmapGenerator, type Difficulty, type GeneratedBeatmap, type BeatmapNote } from '../beatmap/BeatmapGenerator';
 import { YouTubeBeatmapGenerator } from '../beatmap/YouTubeBeatmapGenerator';
 import { GameEngine, GameEvent, GameState, TargetFPS, type ScoreState, HitJudgment } from '../engine/GameEngine';
-import { getRank } from '../engine/RankSystem';
 import { SongSelect } from './Menu/SongSelect';
 import { loadBuilderMaps, type BuiltMapData } from './Menu/builderStorage';
 import { MultiplayerManager, type PlayerScore, type MultiplayerEvent } from '../multiplayer/MultiplayerManager';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useFirestoreProfile } from '../hooks/useFirestoreProfile';
+import type { GameResult } from '../utils/calculateCredits';
 import { TouchLaneOverlay } from './Game/TouchLaneOverlay';
 import '../styles/global.css';
 import '../styles/components.css';
@@ -31,15 +32,6 @@ const PASSIVE_HEALTH_DRAIN_PER_SECOND = 0.02;
 const TRACK_END_EPSILON_SECONDS = 0.15;
 const TRACK_END_FORCE_FINISH_DELAY_MS = 450;
 
-// Reward config: base coins per difficulty
-const BASE_REWARD_BY_DIFFICULTY: Record<Difficulty, number> = {
-  easy: 10,
-  medium: 25,
-  hard: 50,
-  extreme: 100,
-  deadly: 200,
-};
-
 // Scroll speed multipliers relative to MEDIUM difficulty
 // Nerfed across the board for calmer baseline; dynamic speed map provides energy response
 const SCROLL_MULTIPLIER_BY_DIFFICULTY: Record<Difficulty, number> = {
@@ -50,17 +42,6 @@ const SCROLL_MULTIPLIER_BY_DIFFICULTY: Record<Difficulty, number> = {
   deadly: 1.15,
 };
 
-// Rank multipliers by rank label
-const RANK_MULTIPLIERS: Record<string, number> = {
-  SSS: 2.0,
-  S: 1.7,
-  'A+': 1.5,
-  A: 1.3,
-  B: 1.1,
-  C: 0.9,
-  D: 0.8,
-  F: 0.7,
-};
 
 interface SongBestRecord {
   songId: string;
@@ -224,10 +205,8 @@ export function App() {
   const [isPaused, setIsPaused] = useState(false);
   const [health, setHealth] = useState(1);
   const [gameOutcome, setGameOutcome] = useState<GameOutcome>('win');
-  const [coins, setCoins] = useState<number>(() => {
-    const raw = localStorage.getItem('coins');
-    return raw ? Number(raw) : 0;
-  });
+  const [lastGameResult, setLastGameResult] = useState<GameResult | null>(null);
+  const { addCredits, activeCosmetics } = useFirestoreProfile();
   const [songBestRecords, setSongBestRecords] = useState<Record<string, SongBestRecord>>(() => {
     try {
       const raw = localStorage.getItem('songBestRecords');
@@ -280,10 +259,6 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('songBestRecords', JSON.stringify(songBestRecords));
   }, [songBestRecords]);
-
-  useEffect(() => {
-    localStorage.setItem('coins', String(coins));
-  }, [coins]);
 
   // ── Load built maps on mount ───────────────────────────────────────────
   useEffect(() => {
@@ -408,17 +383,6 @@ export function App() {
             },
           };
 
-          // Award coins for a win (not a loss). Use prevWins to detect first-time reward.
-          if (!isLoss) {
-            const base = BASE_REWARD_BY_DIFFICULTY[activeDifficulty] ?? 10;
-            const rankTier = getRank(copy.accuracy);
-            const rankMult = RANK_MULTIPLIERS[rankTier.rank] ?? 0.9;
-            let reward = base * rankMult;
-            if (prevWins === 0) reward *= 3;
-            const rewardRounded = Math.max(0, Math.round(reward));
-            setCoins((c) => c + rewardRounded);
-          }
-
           return {
             ...prev,
             [meta.songId]: {
@@ -429,6 +393,26 @@ export function App() {
           };
         });
       }
+
+      const totalNotes = copy.judgments.perfect + copy.judgments.good + copy.judgments.miss;
+      const hitRate = totalNotes > 0
+        ? ((copy.judgments.perfect + copy.judgments.good) / totalNotes) * 100
+        : 0;
+
+      setLastGameResult({
+        finalScore: copy.score,
+        accuracy: copy.accuracy,
+        maxCombo: copy.maxCombo,
+        hitRate,
+        perfects: copy.judgments.perfect,
+        goods: copy.judgments.good,
+        misses: copy.judgments.miss,
+        difficulty: activeDifficulty ?? 'easy',
+        isAutoPlay: currentModsRef.current?.auto === true,
+        completed: !isLoss,
+        resultId: `run-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      });
+
       setIsPaused(false);
       // Send final score to multiplayer opponent
       try {
@@ -465,9 +449,11 @@ export function App() {
       hitWindow: { perfect: 0.08, good: 0.16 },
       targetFPS: currentFPS,
     });
+    // Apply active cosmetics to the renderer
+    engine.getRenderer().setCosmetics(activeCosmetics);
     attachListeners(engine);
     return engine;
-  }, [attachListeners, currentFPS, keyBindings]);
+  }, [attachListeners, currentFPS, keyBindings, activeCosmetics]);
 
   // ── Start batched UI updates ───────────────────────────────────────────
   const startUIUpdates = useCallback((audioEngine: AudioEngine) => {
@@ -1078,10 +1064,11 @@ export function App() {
 
   // ── Multiplayer: start game for both host and guest ────────────────────
   const handleMultiplayerStart = useCallback(async (
-    songPath: string,
+    songPathOrFile: string | File,
     songName: string,
     difficulty: Difficulty,
     role: 'host' | 'guest',
+    startAt?: number,
   ) => {
     try {
       setIsMultiplayer(true);
@@ -1090,16 +1077,38 @@ export function App() {
       setOpponentFinalScore(null);
       mpRoleRef.current = role;
 
-      // Fetch the built-in song file
-      const response = await fetch(songPath);
-      if (!response.ok) throw new Error(`Failed to load song: ${songPath}`);
-      const blob = await response.blob();
-      const file = new File([blob], songPath.split('/').pop() ?? 'song.mp3', { type: blob.type || 'audio/mpeg' });
+      let file: File;
+      if (typeof songPathOrFile === 'string') {
+        // Fetch the built-in song file
+        const response = await fetch(songPathOrFile);
+        if (!response.ok) throw new Error(`Failed to load song: ${songPathOrFile}`);
+        const blob = await response.blob();
+        file = new File([blob], songPathOrFile.split('/').pop() ?? 'song.mp3', { type: blob.type || 'audio/mpeg' });
+      } else {
+        file = songPathOrFile;
+      }
 
       const songId = `mp-${role}-${Date.now()}`;
 
       // Start the game via the normal handler
       await handleStartGame(file, difficulty, songId, songName);
+
+      // If we have a coordinated start time, wait until then before actually playing
+      if (startAt && startAt > Date.now()) {
+        const delay = startAt - Date.now();
+        console.log(`[MP] Waiting ${delay}ms for synchronized start...`);
+        // Pause audio immediately (handleStartGame auto-plays)
+        try {
+          audioEngineRef.current?.pause();
+          audioEngineRef.current?.seek(0);
+        } catch {}
+        await new Promise<void>(resolve => setTimeout(resolve, delay));
+        // Resume playback at time 0
+        try {
+          audioEngineRef.current?.seek(0);
+          await audioEngineRef.current?.play();
+        } catch {}
+      }
 
       // Begin score sync
       mpManagerRef.current.startScoreSync();
@@ -1441,6 +1450,9 @@ export function App() {
             <GameOver
               score={score}
               outcome={gameOutcome}
+              gameResult={lastGameResult}
+              addCredits={addCredits}
+              creditsBannerPersistent={true}
               onRestart={handleRestart}
               onMainMenu={() => {
                 // Clean up multiplayer state when going to menu

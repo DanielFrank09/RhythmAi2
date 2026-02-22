@@ -1520,6 +1520,93 @@
   background-clip: text;
 }
 
+@keyframes creditsCoinDrop {
+  0% {
+    opacity: 0;
+    transform: translateY(-80px);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  75% {
+    transform: translateY(-12px);
+  }
+  90% {
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.credits-earned-display {
+  min-height: 96px;
+  margin-bottom: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+}
+
+.credits-earned-display__coin {
+  font-size: var(--font-size-3xl);
+  line-height: 1;
+  animation: creditsCoinDrop 520ms cubic-bezier(0.2, 1.15, 0.3, 1);
+  will-change: transform;
+}
+
+.credits-earned-display__value {
+  padding: var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(255, 215, 0, 0.5);
+  background: rgba(255, 215, 0, 0.16);
+  color: var(--color-warning);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.02em;
+}
+
+.credits-earned-display--none {
+  min-height: 40px;
+  padding: var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-full);
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-semibold);
+}
+
+@keyframes creditsBannerIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.credits-earned-banner {
+  margin-bottom: var(--space-md);
+  padding: var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(255, 215, 0, 0.5);
+  background: rgba(255, 215, 0, 0.16);
+  color: var(--color-warning);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.02em;
+  animation: creditsBannerIn 280ms ease-out;
+}
+
+.credits-earned-banner--zero {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.15);
+  color: #fecaca;
+}
+
 .game-over__stats {
   background: var(--color-bg-secondary);
   border: var(--border-width) solid var(--color-border);

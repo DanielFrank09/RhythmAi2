@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    match /users/{uid} {
+      // Users can only read their own profile
+      allow read: if isOwner(uid);
+      
+      // Users can create their initial profile
+      allow create: if isOwner(uid) 
+        && request.resource.data.keys().hasAll(['balance', 'ownedItems', 'activeCosmetics'])
+        && request.resource.data.balance == 0
+        && request.resource.data.ownedItems == []
+        && request.resource.data.activeCosmetics is map;
+
+      // Users can update their profile with restrictions
+      allow update: if isOwner(uid)
+        // Balance can never be negative and can only increase by at most 500 in one write.
+        && request.resource.data.balance is number
+        && request.resource.data.balance >= 0
+        && request.resource.data.balance <= resource.data.balance + 500
+        
+        // ownedItems must be a list
+        && request.resource.data.ownedItems is list
+        
+        // activeCosmetics must be a map
+        && request.resource.data.activeCosmetics is map;
+    }
+  }
+}

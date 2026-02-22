@@ -1,3 +1,5 @@
+@import './styles/shop-previews.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

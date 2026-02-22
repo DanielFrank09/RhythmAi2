@@ -107,7 +107,7 @@ export const GameUI = memo<GameUIProps>(({ score, progress, health, lastJudgment
       />
       {/* Multiplayer VS panel — shown above leaderboard on the left */}
       {isMultiplayer && (
-        <div className="mp-hud" style={{ left: '8px', right: 'auto', top: '12%', transform: 'none' }}>
+        <div className="mp-hud" style={{ left: '8px', right: 'auto', top: '35%', transform: 'none' }}>
           <div className="mp-hud__title">VS Opponent</div>
           {opponentScore ? (
             <>

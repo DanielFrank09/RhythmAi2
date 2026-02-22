@@ -176,6 +176,11 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     return this.scoreEngine.getState();
   }
 
+  /** Expose the renderer for cosmetics configuration. */
+  getRenderer(): CanvasRenderer {
+    return this.renderer;
+  }
+
   /** Scroll speed can be changed at runtime. */
   setScrollSpeed(speed: number): void {
     this.config.scrollSpeed = Math.max(200, Math.min(2000, speed));
