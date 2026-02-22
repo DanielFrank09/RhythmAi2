@@ -225,11 +225,13 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     const current = this.speedMap[idx];
     const next = this.speedMap[idx + 1];
 
-    // If there's a next point, linearly interpolate for smooth transitions
+    // If there's a next point, ease-in/out interpolate for smooth transitions
     let mult = current.multiplier;
     if (next) {
       const span = next.time - current.time;
-      const t = span > 0 ? Math.max(0, Math.min(1, (songTime - current.time) / span)) : 0;
+      const raw = span > 0 ? Math.max(0, Math.min(1, (songTime - current.time) / span)) : 0;
+      // Cubic ease-in/out: smoother ramp-up and ramp-down between speed points
+      const t = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
       mult = current.multiplier * (1 - t) + next.multiplier * t;
     }
 
@@ -265,7 +267,7 @@ export class GameEngine extends EventEmitter<GameEventMap> {
     }
 
     // Cap max speed — all difficulties get higher ceilings for dynamic feel
-    const maxCap = this.difficulty === 'hard' ? 1.35
+    const maxCap = this.difficulty === 'hard' ? 1.15
       : this.difficulty === 'extreme' ? 1.30
       : this.difficulty === 'deadly' ? 1.25
       : 1.20;
@@ -308,7 +310,7 @@ export class GameEngine extends EventEmitter<GameEventMap> {
   /** Sensitivity multiplier applied to upward swings (mult > 1). */
   private getDifficultySensitivity(): number {
     // All difficulties get amplified upward speed swings for snappier feel
-    if (this.difficulty === 'hard') return 1.30;
+    if (this.difficulty === 'hard') return 1.05;
     if (this.difficulty === 'extreme') return 1.20;
     if (this.difficulty === 'deadly') return 1.15;
     if (this.difficulty === 'medium') return 1.10;

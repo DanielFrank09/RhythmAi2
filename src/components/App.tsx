@@ -37,7 +37,7 @@ const TRACK_END_FORCE_FINISH_DELAY_MS = 450;
 const SCROLL_MULTIPLIER_BY_DIFFICULTY: Record<Difficulty, number> = {
   easy: 0.85,
   medium: 0.95,
-  hard: 1.04,
+  hard: 0.96,
   extreme: 1.08,
   deadly: 1.15,
 };
