@@ -79,72 +79,149 @@ export interface SharePayload {
 }
 
 /**
- * Encode a BuiltMapData into a compact, copy-pastable share code string.
- * Format: base64 of deflate-compressed JSON.
+ * Encode a BuiltMapData into a compact binary share code.
+ * Format v2: binary-packed notes (4 bytes time, 1 byte flags, 2 bytes optional hold)
+ * instead of JSON, yielding ~4-5x smaller codes than v1.
+ *
+ * Layout:
+ *   [1]  version = 2
+ *   [1]  songName byte length (max 255)
+ *   [n]  songName UTF-8
+ *   [4]  duration (float32 LE)
+ *   [4]  note count (uint32 LE)
+ *   per note:
+ *     [4]  time ms (uint32 LE)
+ *     [1]  lane (low 4 bits) | hasHold flag (bit 4)
+ *     [2?] hold duration ms (uint16 LE, only present if hasHold)
+ *   [2]  speedMap point count (uint16 LE)
+ *   per speed point:
+ *     [4]  time ms (uint32 LE)
+ *     [2]  multiplier * 1000 (uint16 LE)
  */
-export function encodeShareCode(map: Pick<BuiltMapData, 'songName' | 'duration' | 'notes'>): string {
-  const payload: SharePayload = {
-    v: 1,
-    songName: map.songName,
-    duration: Math.round(map.duration * 100) / 100,
-    notes: map.notes.map(n => {
-      const entry: { t: number; l: number; h?: number } = {
-        t: Math.round(n.time * 1000) / 1000,
-        l: n.lane,
-      };
-      if (n.holdDuration && n.holdDuration > 0) {
-        entry.h = Math.round(n.holdDuration * 1000) / 1000;
-      }
-      return entry;
-    }),
-  };
+export function encodeShareCode(map: Pick<BuiltMapData, 'songName' | 'duration' | 'notes' | 'speedMap'>): string {
+  const nameBytes = new TextEncoder().encode(map.songName.slice(0, 255));
+  const sortedNotes = [...map.notes].sort((a, b) => a.time - b.time);
+  const speedPoints = (map as BuiltMapData).speedMap ?? [];
 
-  const json = JSON.stringify(payload);
-  // Use DecompressionStream-compatible compression via simple base64
-  // We use a two-pass approach: first try native compression, fallback to plain base64
-  try {
-    const bytes = new TextEncoder().encode(json);
-    // Simple RLE-ish compression: just use base64 of the JSON
-    const b64 = btoa(String.fromCharCode(...bytes));
-    return 'RHM1:' + b64;
-  } catch {
-    return 'RHM1:' + btoa(json);
+  // Pre-calculate size
+  let noteBytes = 0;
+  for (const n of sortedNotes) {
+    noteBytes += 5; // time(4) + flags(1)
+    if (n.holdDuration && n.holdDuration > 0) noteBytes += 2;
   }
+  const totalBytes = 1 + 1 + nameBytes.length + 4 + 4 + noteBytes + 2 + speedPoints.length * 6;
+
+  const buf = new Uint8Array(totalBytes);
+  const view = new DataView(buf.buffer);
+  let pos = 0;
+
+  buf[pos++] = 2; // version
+  buf[pos++] = nameBytes.length;
+  buf.set(nameBytes, pos); pos += nameBytes.length;
+  view.setFloat32(pos, map.duration, true); pos += 4;
+  view.setUint32(pos, sortedNotes.length, true); pos += 4;
+
+  for (const n of sortedNotes) {
+    const hasHold = n.holdDuration && n.holdDuration > 0 ? 1 : 0;
+    view.setUint32(pos, Math.round(n.time * 1000), true); pos += 4;
+    buf[pos++] = (n.lane & 0x0f) | (hasHold << 4);
+    if (hasHold) {
+      view.setUint16(pos, Math.min(65535, Math.round(n.holdDuration! * 1000)), true); pos += 2;
+    }
+  }
+
+  view.setUint16(pos, speedPoints.length, true); pos += 2;
+  for (const sp of speedPoints) {
+    view.setUint32(pos, Math.round(sp.time * 1000), true); pos += 4;
+    view.setUint16(pos, Math.round(sp.multiplier * 1000), true); pos += 2;
+  }
+
+  let binary = '';
+  for (let i = 0; i < buf.length; i++) binary += String.fromCharCode(buf[i]);
+  // base64url (no padding, URL-safe chars)
+  return 'RHM2:' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 /**
  * Decode a share code back into map metadata + notes.
+ * Supports both v2 (binary) and legacy v1 (base64-JSON) codes.
  * Returns null if the code is invalid.
  */
-export function decodeShareCode(code: string): { songName: string; duration: number; notes: BeatmapNote[] } | null {
+export function decodeShareCode(code: string): { songName: string; duration: number; notes: BeatmapNote[]; speedMap?: Array<{ time: number; multiplier: number }> } | null {
   try {
     const trimmed = code.trim();
-    if (!trimmed.startsWith('RHM1:')) return null;
 
-    const b64 = trimmed.slice(5);
-    const raw = atob(b64);
-    // Reconstruct bytes → string
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    const json = new TextDecoder().decode(bytes);
+    // ── Legacy v1 (RHM1:) ────────────────────────────────────────────────
+    if (trimmed.startsWith('RHM1:')) {
+      const b64 = trimmed.slice(5);
+      const raw = atob(b64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const json = new TextDecoder().decode(bytes);
+      const payload: SharePayload = JSON.parse(json);
+      if (payload.v !== 1 || !Array.isArray(payload.notes)) return null;
+      const notes: BeatmapNote[] = payload.notes.map(n => {
+        const note: BeatmapNote = { time: n.t, lane: n.l };
+        if (n.h && n.h > 0) {
+          note.holdDuration = n.h;
+          note.holdType = n.h <= 0.3 ? 'short' : n.h <= 0.8 ? 'medium' : 'long';
+        }
+        return note;
+      });
+      return { songName: payload.songName || 'Imported Map', duration: payload.duration || 0, notes };
+    }
 
-    const payload: SharePayload = JSON.parse(json);
-    if (payload.v !== 1 || !Array.isArray(payload.notes)) return null;
+    // ── v2 binary (RHM2:) ────────────────────────────────────────────────
+    if (trimmed.startsWith('RHM2:')) {
+      const b64 = trimmed.slice(5).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(b64);
+      const buf = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) buf[i] = raw.charCodeAt(i);
+      const view = new DataView(buf.buffer);
+      let pos = 0;
 
-    const notes: BeatmapNote[] = payload.notes.map(n => {
-      const note: BeatmapNote = { time: n.t, lane: n.l };
-      if (n.h && n.h > 0) {
-        note.holdDuration = n.h;
-        note.holdType = n.h <= 0.3 ? 'short' : n.h <= 0.8 ? 'medium' : 'long';
+      const version = buf[pos++];
+      if (version !== 2) return null;
+
+      const nameLen = buf[pos++];
+      const songName = new TextDecoder().decode(buf.slice(pos, pos + nameLen));
+      pos += nameLen;
+
+      const duration = view.getFloat32(pos, true); pos += 4;
+      const noteCount = view.getUint32(pos, true); pos += 4;
+
+      const notes: BeatmapNote[] = [];
+      for (let i = 0; i < noteCount; i++) {
+        const timeMs = view.getUint32(pos, true); pos += 4;
+        const flags = buf[pos++];
+        const lane = flags & 0x0f;
+        const hasHold = (flags >> 4) & 1;
+        let holdDuration: number | undefined;
+        if (hasHold) {
+          holdDuration = view.getUint16(pos, true) / 1000; pos += 2;
+        }
+        const note: BeatmapNote = { time: timeMs / 1000, lane };
+        if (holdDuration && holdDuration > 0) {
+          note.holdDuration = holdDuration;
+          note.holdType = holdDuration <= 0.3 ? 'short' : holdDuration <= 0.8 ? 'medium' : 'long';
+        }
+        notes.push(note);
       }
-      return note;
-    });
 
-    return {
-      songName: payload.songName || 'Imported Map',
-      duration: payload.duration || 0,
-      notes,
-    };
+      const speedMap: Array<{ time: number; multiplier: number }> = [];
+      if (pos < buf.length - 1) {
+        const speedCount = view.getUint16(pos, true); pos += 2;
+        for (let i = 0; i < speedCount; i++) {
+          const t = view.getUint32(pos, true) / 1000; pos += 4;
+          const m = view.getUint16(pos, true) / 1000; pos += 2;
+          speedMap.push({ time: t, multiplier: m });
+        }
+      }
+
+      return { songName: songName || 'Imported Map', duration, notes, speedMap: speedMap.length ? speedMap : undefined };
+    }
+
+    return null;
   } catch {
     return null;
   }

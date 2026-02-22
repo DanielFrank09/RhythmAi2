@@ -1252,13 +1252,14 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
                   if (!file) return;
                   if (!file.type.startsWith('audio/')) { setImportError('Please select an audio file (MP3, WAV, etc.)'); return; }
                   const decoded = decodeShareCode(importCode);
-                  if (!decoded) { setImportError('Invalid share code. Make sure you copied the full code starting with RHM1:'); return; }
+                  if (!decoded) { setImportError('Invalid share code. Make sure you copied the full code.'); return; }
                   const newId = `built-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
                   mapIdRef.current = newId;
                   setAudioFile(file);
                   setSongName(decoded.songName);
                   replaceAllNotes(decoded.notes);
                   setDuration(decoded.duration);
+                  if (decoded.speedMap?.length) setSpeedMap(decoded.speedMap);
                   setImportCode('');
                   setImportError(null);
                 }}
