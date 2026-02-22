@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEve
 import type { BeatmapNote } from '../../beatmap/BeatmapGenerator';
 import { useIsMobile } from '../../hooks/useIsMobile'; // MOBILE: responsive lane layout
 import { useTouchNoteInput } from '../../hooks/useTouchNoteInput'; // MOBILE: unified pointer-based note placement
-import { type BuiltMapData, loadBuilderMaps, saveBuilderMap, deleteBuilderMap } from './builderStorage';
+import { type BuiltMapData, loadBuilderMaps, saveBuilderMap, deleteBuilderMap, encodeShareCode, decodeShareCode } from './builderStorage';
 
 // Re-export shared types/helpers so existing consumers still work
 export { type BuiltMapData, loadBuilderMaps, saveBuilderMap, deleteBuilderMap } from './builderStorage';
@@ -142,7 +142,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   /* ── Editor viewport ── */
   const [scrollLeft, setScrollLeft] = useState(0);
   const [pxPerSec, setPxPerSec] = useState(PIXELS_PER_SECOND);
-  const [snapDivIdx, setSnapDivIdx] = useState(3); // default 1/4 beat (index 3 in new array)
+  const [snapDivIdx, setSnapDivIdx] = useState(0); // default Off for free-form tight note placement
   const [snapHeld, setSnapHeld] = useState(false); // transient hold-T override
   const prevNonZeroSnapRef = useRef<number | null>(3);
   const [bpm, setBpm] = useState(120);
@@ -152,6 +152,9 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
   const [copiedNotes, setCopiedNotes] = useState<BeatmapNote[]>([]);
   const [holdDrag, setHoldDrag] = useState<{ noteIndex: number; startClientX: number; initialHold: number; pointerId: number } | null>(null);
   const [noteDrag, setNoteDrag] = useState<{ noteIndex: number; startClientX: number; startClientY: number; initialTime: number; initialLane: number; pointerId: number } | null>(null);
+  const [shareCode, setShareCode] = useState<string | null>(null);
+  const [importCode, setImportCode] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
 
   // MOBILE: 2-lane compact mode for narrow screens (≤ 390px)
   const isMobile = useIsMobile();
@@ -616,7 +619,7 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       if (time < 0 || time > duration) return;
 
       // Check if there's an existing note near this position (select it instead)
-      const clickRadius = 8 / pxPerSec; // px tolerance in time
+      const clickRadius = 5 / pxPerSec; // px tolerance in time (tighter for precision)
       const existingIdx = notes.findIndex(
         (n) => n.lane === lane && Math.abs(n.time - time) < clickRadius
       );
@@ -771,6 +774,8 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       isFinished: false,
     };
     await saveBuilderMap(mapData);
+    const code = encodeShareCode(mapData);
+    setShareCode(code);
     alert('Draft saved!');
   }, [audioFile, songName, notes, duration, editingMap]);
 
@@ -792,6 +797,8 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
       isFinished: true,
     };
     await saveBuilderMap(mapData);
+    const code = encodeShareCode(mapData);
+    setShareCode(code);
     onFinish(mapData);
   }, [audioFile, songName, notes, duration, editingMap, onFinish]);
 
@@ -849,6 +856,81 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
                 accept="audio/*"
                 onChange={handleFileSelect}
                 className="hidden"
+              />
+            </label>
+          </div>
+
+          <div className="builder-divider" />
+
+          {/* ── Import from share code ── */}
+          <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <p style={{ color: '#9fb0c8', fontSize: 13, margin: 0 }}>
+              Have a share code from a friend? Paste it below, then upload the matching audio file.
+            </p>
+            <textarea
+              value={importCode}
+              onChange={(e) => { setImportCode(e.target.value); setImportError(null); }}
+              placeholder="Paste share code here (starts with RHM1:)..."
+              style={{
+                width: '100%',
+                minHeight: 56,
+                background: '#1e293b',
+                color: '#e2e8f0',
+                border: '1px solid #334155',
+                borderRadius: 6,
+                padding: '8px 10px',
+                fontSize: 12,
+                fontFamily: 'monospace',
+                resize: 'vertical',
+              }}
+            />
+            {importError && (
+              <p style={{ color: '#ef4444', fontSize: 12, margin: 0 }}>{importError}</p>
+            )}
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '8px 16px',
+                background: importCode.trim() ? '#7c3aed' : '#334155',
+                color: importCode.trim() ? '#fff' : '#94a3b8',
+                borderRadius: 8,
+                cursor: importCode.trim() ? 'pointer' : 'not-allowed',
+                fontSize: 14,
+                fontWeight: 600,
+                transition: 'background 0.15s',
+              }}
+            >
+              🎵 Upload Audio & Import Map
+              <input
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                disabled={!importCode.trim()}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  if (!file.type.startsWith('audio/')) {
+                    setImportError('Please select an audio file (MP3, WAV, etc.)');
+                    return;
+                  }
+                  const decoded = decodeShareCode(importCode);
+                  if (!decoded) {
+                    setImportError('Invalid share code. Make sure you copied the full code starting with RHM1:');
+                    return;
+                  }
+                  // Create a new map from the decoded data + uploaded audio
+                  const newId = `built-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+                  mapIdRef.current = newId;
+                  setAudioFile(file);
+                  setSongName(decoded.songName);
+                  replaceAllNotes(decoded.notes);
+                  setDuration(decoded.duration);
+                  setImportCode('');
+                  setImportError(null);
+                  // Phase will switch to 'editor' when audioFile triggers decode
+                }}
               />
             </label>
           </div>
@@ -1077,8 +1159,80 @@ export const MapBuilder = memo<MapBuilderProps>(({ onClose, onFinish, onTest, ed
           <button className="builder-toolbar-btn builder-btn-finish" onClick={handleFinish}>
             ✅ Finish
           </button>
+          <button
+            className="builder-toolbar-btn"
+            onClick={() => {
+              const code = encodeShareCode({ songName, notes, duration });
+              setShareCode(code);
+            }}
+            disabled={notes.length === 0}
+            title="Generate a share code for this map"
+            style={{ background: '#7c3aed' }}
+          >
+            🔗 Share
+          </button>
         </div>
       </div>
+
+      {/* ── Share code modal ── */}
+      {shareCode && (
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 9999,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)',
+        }}
+          onClick={() => setShareCode(null)}
+        >
+          <div style={{
+            background: '#1e293b', borderRadius: 12, padding: '24px 28px',
+            maxWidth: 520, width: '90%', boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+          }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ color: '#e2e8f0', margin: '0 0 8px', fontSize: 18 }}>📋 Share Code</h3>
+            <p style={{ color: '#94a3b8', fontSize: 13, margin: '0 0 12px' }}>
+              Send this code to a friend. They&apos;ll paste it in the Map Builder &quot;Import&quot; section
+              and upload the same audio file to play your map!
+            </p>
+            <textarea
+              readOnly
+              value={shareCode}
+              style={{
+                width: '100%', minHeight: 80, background: '#0f172a', color: '#38bdf8',
+                border: '1px solid #334155', borderRadius: 6, padding: '8px 10px',
+                fontSize: 11, fontFamily: 'monospace', resize: 'vertical',
+              }}
+              onFocus={(e) => e.target.select()}
+            />
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, justifyContent: 'flex-end' }}>
+              <button
+                style={{
+                  padding: '8px 20px', background: '#3b82f6', color: '#fff', border: 'none',
+                  borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 14,
+                }}
+                onClick={() => {
+                  navigator.clipboard.writeText(shareCode).then(() => {
+                    alert('Share code copied to clipboard!');
+                  }).catch(() => {
+                    // Fallback: select the textarea
+                  });
+                }}
+              >
+                📋 Copy Code
+              </button>
+              <button
+                style={{
+                  padding: '8px 20px', background: '#334155', color: '#e2e8f0', border: 'none',
+                  borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 14,
+                }}
+                onClick={() => setShareCode(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Waveform ── */}
       <div className="builder-waveform-container" onWheel={handleScroll}>
