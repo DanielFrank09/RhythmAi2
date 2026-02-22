@@ -21,9 +21,9 @@ export interface GameResult {
 const DIFFICULTY_MULTIPLIER: Record<Difficulty, number> = {
   easy: 0.6,
   medium: 0.8,
-  hard: 1.0,
-  extreme: 1.3,
-  deadly: 1.6,
+  hard: 2.0,
+  extreme: 3.0,
+  deadly: 4.0,
 };
 
 /**

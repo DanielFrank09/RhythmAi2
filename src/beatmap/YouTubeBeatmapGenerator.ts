@@ -255,6 +255,9 @@ export class YouTubeBeatmapGenerator {
     // 10. Final sort
     notes.sort((a, b) => a.time - b.time || a.lane - b.lane);
 
+    // 10b. Strip notes in the first 2 seconds so the player isn't bombarded
+    notes = notes.filter(n => n.time >= 2.0);
+
     // 11. Generate speed map
     const speedMap = this.generateSpeedMap(sections, duration, profile, rng);
 

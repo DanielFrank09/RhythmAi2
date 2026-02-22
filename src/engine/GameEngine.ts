@@ -949,8 +949,8 @@ export class GameEngine extends EventEmitter<GameEventMap> {
 
       // Miss detection – note has passed the hit zone beyond the window
       if (note.state === NoteState.ACTIVE && songTime - note.time > effectiveMissThreshold) {
-        // ── Fade-in grace: don't penalise misses in the first 3 seconds ──
-        const FADE_IN_GRACE = 3.0;
+        // ── Fade-in grace: don't penalise misses in the first 2 seconds ──
+        const FADE_IN_GRACE = 2.0;
         if (note.time < FADE_IN_GRACE) {
           // Silently remove the note instead of counting a miss
           note.state = NoteState.MISSED;

@@ -348,8 +348,8 @@ export class CanvasRenderer {
       let alpha = 1;
       let color = config.laneColors[note.lane % config.laneColors.length];
 
-      // ── Fade-in: gradually reveal notes during the first 3 seconds ──
-      const FADE_IN_DURATION = 3.0;
+      // ── Fade-in: gradually reveal notes during the first 2 seconds ──
+      const FADE_IN_DURATION = 2.0;
       if (state.songTime < FADE_IN_DURATION && note.state === NoteState.ACTIVE) {
         alpha *= Math.min(1, state.songTime / FADE_IN_DURATION);
       }

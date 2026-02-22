@@ -423,6 +423,9 @@ export class BeatmapGenerator {
     // ── 17. Final re-sort ──────────────────────────────────────────────────
     notes.sort((a, b) => a.time - b.time || a.lane - b.lane);
 
+    // ── 18. Strip notes in the first 2 seconds so the player isn't bombarded ──
+    notes = notes.filter(n => n.time >= 2.0);
+
     onProgress?.(100); // Complete!
 
     // Compute adaptive speed map based on local onset density, loudness, and BPM.
