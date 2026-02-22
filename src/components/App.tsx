@@ -3,6 +3,7 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { YouTubeAudioEngine } from '../audio/YouTubeAudioEngine';
 import { AudioEngineEvent } from '../audio/types';
 import { BeatmapGenerator, type Difficulty, type GeneratedBeatmap, type BeatmapNote } from '../beatmap/BeatmapGenerator';
+import { YouTubeBeatmapGenerator } from '../beatmap/YouTubeBeatmapGenerator';
 import { GameEngine, GameEvent, GameState, TargetFPS, type ScoreState, HitJudgment } from '../engine/GameEngine';
 import { getRank } from '../engine/RankSystem';
 import { SongSelect } from './Menu/SongSelect';
@@ -633,7 +634,7 @@ export function App() {
     mods?: { auto?: boolean; speedMod?: number },
     externalNotes?: BeatmapNote[],
     youtubeVideoId?: string,
-    externalSpeedMap?: Array<{ time: number; multiplier: number }>
+    _externalSpeedMap?: Array<{ time: number; multiplier: number }>
   ) => {
     try {
       setIsLoadingBeatmap(true);
@@ -663,42 +664,10 @@ export function App() {
 
         const duration = ytEngine.getDuration();
 
-        // Use external notes (heuristic beatmap) or generate one
-        let beatmap: GeneratedBeatmap;
-        if (externalNotes && externalNotes.length > 0) {
-          beatmap = {
-            notes: externalNotes,
-            bpm: 120,
-            duration: duration,
-            difficulty,
-            laneCount: 4,
-            speedMap: externalSpeedMap,
-          };
-        } else {
-          // Generate heuristic beatmap based on duration
-          const bpm = 120;
-          const beatSec = 60 / bpm;
-          const notes: BeatmapNote[] = [];
-          let t = 1; // start 1 second in
-          let idx = 0;
-          while (t < duration - 1) {
-            notes.push({ time: t, lane: idx % 4 });
-            idx++;
-            t += beatSec;
-          }
-          // Generate a basic speed map for fallback too (calm baseline)
-          const calmBase = 0.85;
-          const fallbackSpeedMap: Array<{ time: number; multiplier: number }> = [{ time: 0, multiplier: calmBase }];
-          for (let s = 2; s < duration; s += 2) {
-            const wave = Math.sin((2 * Math.PI * s) / 30);
-            const buildUp = Math.min(1, s / 25);
-            const windDown = s > duration - 15 ? Math.max(0.7, 1 - (s - (duration - 15)) / 20) : 1;
-            let m = calmBase + wave * 0.18 * buildUp * windDown;
-            m = Math.max(0.60, Math.min(1.30, m));
-            fallbackSpeedMap.push({ time: s, multiplier: Number(m.toFixed(3)) });
-          }
-          beatmap = { notes, bpm, duration, difficulty, laneCount: 4, speedMap: fallbackSpeedMap };
-        }
+        // Always generate a proper difficulty-scaled beatmap using YouTubeBeatmapGenerator.
+        // This replaces the old heuristic that used fixed 120BPM and ignored difficulty.
+        const ytBeatmapGen = new YouTubeBeatmapGenerator();
+        const beatmap = ytBeatmapGen.generate(duration, difficulty, youtubeVideoId, songName);
         setBeatmapProgress(100);
 
         // Store for restart
@@ -717,13 +686,23 @@ export function App() {
         try { gameEngine.setDifficulty(difficulty); } catch {}
         try { gameEngine.setAutoPlay(Boolean(mods?.auto)); } catch {}
 
+        // Adjust scroll speed by difficulty and BPM (same as normal audio path)
+        try {
+          const base = gameEngine.getConfig().scrollSpeed ?? 800;
+          const mult = SCROLL_MULTIPLIER_BY_DIFFICULTY[difficulty] ?? 1;
+          // BPM-aware: use generated beatmap BPM for scroll speed tuning
+          const bpm = beatmap.bpm ?? 120;
+          const bpmMult = Math.max(0.80, Math.min(1.30, 1 + (bpm / 120 - 1) * 0.3));
+          gameEngine.setScrollSpeed(Math.round(base * mult * bpmMult));
+        } catch {}
+
         // Load beatmap
         gameEngine.loadBeatmap(beatmap.notes);
 
-        // Apply adaptive speed map if present (energy-based speed changes)
-        if ((beatmap as any).speedMap) {
+        // Apply adaptive speed map (energy-based speed changes)
+        if (beatmap.speedMap) {
           try {
-            gameEngine.setSpeedMap((beatmap as any).speedMap);
+            gameEngine.setSpeedMap(beatmap.speedMap);
           } catch {}
         }
 
@@ -980,7 +959,11 @@ export function App() {
       return;
     }
 
-    const audioEngine = audioEngineRef.current;
+    // Determine which audio engine to use (YouTube or normal)
+    const isYouTube = !!(current as any).youtubeVideoId && youtubeEngineRef.current;
+    const audioEngine = isYouTube
+      ? (youtubeEngineRef.current as unknown as AudioEngine)
+      : audioEngineRef.current;
     if (!audioEngine) return;
 
     try {

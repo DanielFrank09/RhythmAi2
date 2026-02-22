@@ -627,13 +627,9 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
     try {
       const videoId = extractVideoId(analyzeUrl.trim());
 
-      // Convert timeMs to time (seconds) if needed by engine
-      const mappedNotes = (analyzeResult.notes || []).map((n: any) => ({
-        time: n.time != null ? n.time : (n.timeMs || 0) / 1000,
-        lane: (n.lane || 0)
-      }));
-
-      // Use YouTube IFrame Player for playback (always works)
+      // App.tsx will generate a proper difficulty-scaled beatmap using
+      // YouTubeBeatmapGenerator after the YouTube player loads and
+      // provides the actual song duration. We just pass the video ID.
       onStartGame(
         new Blob(), // dummy blob — YouTubeAudioEngine handles audio
         ytDifficulty,
@@ -641,9 +637,9 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
         analyzeResult.title || 'YouTube Song',
         1,
         { auto: autoModEnabled },
-        mappedNotes,
+        undefined, // notes generated in App.tsx with actual duration
         videoId || analyzeResult.videoId, // YouTube video ID triggers IFrame Player
-        analyzeResult.speedMap // pass heuristic speed map
+        undefined, // speed map generated in App.tsx
       );
     } catch (e) {
       console.error('Play failed', e);
@@ -675,68 +671,26 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
   };
 
   function generateHeuristicBeatmapFromUrl(url: string, videoTitle?: string) {
-    // Extract a video id if present to use as a pseudo-seed
+    // Extract video id for use as seed and reference
     let vid = 'unknown';
     try {
       const m = url.match(/[?&]v=([a-zA-Z0-9_-]{6,})/) || url.match(/youtu\.be\/([a-zA-Z0-9_-]{6,})/);
       if (m && m[1]) vid = m[1];
     } catch {}
 
-    const durationSeconds = 210; // 3.5 min reasonable default
-    const bpm = 120;
-    const beatSec = 60 / bpm;
-    const notes = [] as any[];
-    let t = 1.0; // start 1 second in
-    let i = 0;
-
-    // Create more musical patterns: alternating, doubles, runs
-    const patterns = [
-      [0], [1], [2], [3],           // singles
-      [0], [2], [1], [3],           // alternating
-      [0, 2], [1, 3],               // doubles
-      [0], [1], [2], [3],           // singles again
-      [3], [2], [1], [0],           // reverse run
-      [0], [3], [1], [2],           // mixed
-    ];
-
-    while (t < durationSeconds - 1) {
-      const pattern = patterns[i % patterns.length];
-      for (const lane of pattern) {
-        notes.push({ time: t, lane });
-      }
-      i++;
-      t += beatSec;
-    }
-
-    // Generate heuristic speed map — simulate energy curves that build up
-    // during choruses and calm down during verses. Uses a seeded oscillation
-    // driven by the video ID so each song gets a unique but deterministic
-    // energy profile. Calm baseline ~0.85, ramps up to 1.30x during peaks.
-    const speedMap: Array<{ time: number; multiplier: number }> = [];
-    let seedHash = 0;
-    for (let c = 0; c < vid.length; c++) {
-      seedHash = ((seedHash << 5) - seedHash + vid.charCodeAt(c)) | 0;
-    }
-    const seedF = (Math.abs(seedHash) % 10000) / 10000; // 0..1 deterministic seed
-    const calmBase = 0.85;
-    // Simulate verse/chorus structure with overlapping sine waves
-    for (let s = 0; s < durationSeconds; s += 2) {
-      // Primary wave: ~30s period (verse/chorus cycle)
-      const wave1 = Math.sin((2 * Math.PI * s) / (28 + seedF * 10));
-      // Secondary wave: ~12s period (build-ups within sections)
-      const wave2 = Math.sin((2 * Math.PI * s) / (10 + seedF * 6)) * 0.3;
-      // Gradual build-up from start of song
-      const buildUp = Math.min(1, s / 30);
-      // Calm-down towards end
-      const windDown = s > durationSeconds - 20 ? Math.max(0.6, 1 - (s - (durationSeconds - 20)) / 25) : 1;
-      // Combine: calm baseline, modulated by energy waves
-      let mult = calmBase + (wave1 * 0.20 + wave2 * 0.10) * buildUp * windDown;
-      mult = Math.max(0.60, Math.min(1.30, mult));
-      speedMap.push({ time: s, multiplier: Number(mult.toFixed(3)) });
-    }
-    speedMap.unshift({ time: 0, multiplier: calmBase });
-
-    return { videoId: vid, title: videoTitle || `YouTube Song (${vid})`, durationSeconds, bpm, notes, speedMap };
+    // Note: Actual beatmap generation now happens in App.tsx using
+    // YouTubeBeatmapGenerator after the YouTube player loads and we
+    // know the real song duration. This function only provides
+    // metadata for the UI preview. Empty notes/speedMap are fine here
+    // since they'll be replaced with properly generated ones.
+    return {
+      videoId: vid,
+      title: videoTitle || `YouTube Song (${vid})`,
+      durationSeconds: 210,
+      bpm: 120,
+      notes: [] as any[],
+      speedMap: [] as Array<{ time: number; multiplier: number }>,
+    };
   }
 
   

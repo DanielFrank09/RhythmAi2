@@ -3,6 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 export { BeatmapGenerator } from './BeatmapGenerator';
+export { YouTubeBeatmapGenerator } from './YouTubeBeatmapGenerator';
 export type {
   Difficulty,
   BeatmapNote,

@@ -19,7 +19,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom'],
-          'vendor-peer': ['peerjs'],
           'vendor-state': ['zustand'],
         },
       },
