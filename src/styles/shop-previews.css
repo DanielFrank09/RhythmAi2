@@ -142,10 +142,12 @@
   letter-spacing: 1px;
 }
 
-.shop-preview.preview-hit-pixel::before {
-  font-family: monospace;
+.shop-preview.preview-hit-japanese::before {
+  content: '完';
+  font-family: "Yu Gothic", "Meiryo", sans-serif;
   color: white;
-  text-shadow: 2px 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+  font-size: 32px;
+  text-shadow: 0 0 10px #0088ff, 0 0 20px #0088ff;
 }
 
 @keyframes flameFlicker {

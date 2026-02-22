@@ -22,7 +22,7 @@ export interface BackgroundSkin {
 
 // ── Hit Text Registry ────────────────────────────────────────────────────────
 
-export type HitTextEffect = 'none' | 'glow' | 'shake' | 'glitch';
+export type HitTextEffect = 'none' | 'glow' | 'shake' | 'glitch' | 'image';
 
 export interface HitTextSkin {
   font: string;
@@ -30,6 +30,11 @@ export interface HitTextSkin {
   perfectColor?: string;
   goodColor?: string;
   effect: HitTextEffect;
+  images?: {
+    perfect: string;
+    good: string;
+    miss: string;
+  };
 }
 
 // ── Note Trail Registry ──────────────────────────────────────────────────────

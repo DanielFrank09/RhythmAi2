@@ -32,7 +32,7 @@ export const SHOP_CATALOG: ShopCategory[] = [
     label: 'Hit Text Style',
     items: [
       { id: 'hit_default', name: 'Default', cost: 0, preview: 'preview-hit-default' },
-      { id: 'hit_pixel', name: 'Pixel Font', cost: 100, preview: 'preview-hit-pixel' },
+      { id: 'hit_japanese', name: 'Japanese', cost: 100, preview: 'preview-hit-japanese' },
       { id: 'hit_flame', name: 'Flame Text', cost: 200, preview: 'preview-hit-flame' },
       { id: 'hit_ice', name: 'Ice Crystal', cost: 175, preview: 'preview-hit-ice' },
       { id: 'hit_gold', name: 'Gold Foil', cost: 225, preview: 'preview-hit-gold' },

@@ -19,12 +19,15 @@ export const HIT_TEXT_REGISTRY: Record<string, HitTextSkin> = {
     goodColor: '#90ee90',
     effect: 'none',
   },
-  hit_pixel: {
-    font: 'bold 14px "Courier New", monospace',
-    color: '#00ff00',
-    perfectColor: '#ffff00',
-    goodColor: '#00ff00',
-    effect: 'none',
+  hit_japanese: {
+    font: 'bold 16px monospace',
+    color: '#ffffff',
+    effect: 'image',
+    images: {
+      perfect: '/images/japanese_perfect.png',
+      good: '/images/japanese_good.png',
+      miss: '/images/japanese_miss.png',
+    }
   },
   hit_flame: {
     font: 'bold 18px Impact, sans-serif',
@@ -61,6 +64,17 @@ export function getHitTextSkin(id: string): HitTextSkin {
   return HIT_TEXT_REGISTRY[id] ?? HIT_TEXT_REGISTRY['hit_default'];
 }
 
+const imageCache = new Map<string, HTMLImageElement>();
+
+function getCachedImage(src: string): HTMLImageElement {
+  if (!imageCache.has(src)) {
+    const img = new Image();
+    img.src = src;
+    imageCache.set(src, img);
+  }
+  return imageCache.get(src)!;
+}
+
 /**
  * Draw hit-feedback text on canvas, applying the skin's font/color/effect.
  *
@@ -94,6 +108,30 @@ export function drawHitFeedback(
   let drawY = y;
 
   switch (skin.effect) {
+    case 'image': {
+      if (skin.images) {
+        let imgSrc = skin.images.miss;
+        if (text === 'PERFECT') imgSrc = skin.images.perfect;
+        else if (text === 'GOOD') imgSrc = skin.images.good;
+
+        const img = getCachedImage(imgSrc);
+        if (img.complete && img.naturalWidth > 0) {
+          // Add blue glow for perfect hits
+          if (text === 'PERFECT') {
+            ctx.shadowColor = '#0088ff';
+            ctx.shadowBlur = 15 + Math.sin(elapsed * 10) * 5;
+          }
+          
+          // Scale image down slightly, center it
+          const scale = 0.5;
+          const w = img.naturalWidth * scale;
+          const h = img.naturalHeight * scale;
+          ctx.drawImage(img, drawX - w / 2, drawY - h / 2, w, h);
+        }
+      }
+      ctx.restore();
+      return; // Skip text drawing
+    }
     case 'glow': {
       ctx.shadowColor = color;
       ctx.shadowBlur = 12 + Math.sin(elapsed * 12) * 4;
