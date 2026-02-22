@@ -5,7 +5,7 @@
   "description": "Rhythm AI - Guitar Hero-style rhythm game",
   "author": "Rhythm AI",
   "license": "MIT",
-  "main": "dist-electron/main.mjs",
+  "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
     "dev:electron": "cross-env ELECTRON=true vite",
