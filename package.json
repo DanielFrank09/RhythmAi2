@@ -13,7 +13,7 @@
     "build:electron": "cross-env ELECTRON=true tsc && cross-env ELECTRON=true vite build",
     "build:preview": "cross-env VITE_PREVIEW_MODE=true vite build",
     "package": "npm run build:electron && electron-builder --config electron-builder.config.cjs",
-    "package:win": "npm run build:electron && electron-builder --win --config electron-builder.config.cjs",
+    "package:win": "node -e \"const fs=require('fs');if(fs.existsSync('release'))fs.rmSync('release',{recursive:true,force:true})\" && npm run build:electron && electron-builder --win --config electron-builder.config.cjs",
     "package:mac": "npm run build:electron && electron-builder --mac --config electron-builder.config.cjs",
     "package:linux": "npm run build:electron && electron-builder --linux --config electron-builder.config.cjs",
     "test": "vitest run",

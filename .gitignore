@@ -44,4 +44,9 @@ ffmpeg.exe
 
 # Claude AI internal
 .claude/
-\n# Build artifacts\nrelease/\ndist-electron/\nrelease/*\n
+
+# Build artifacts
+release/
+dist-electron/
+*.exe
+*.asar

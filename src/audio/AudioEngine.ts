@@ -160,6 +160,33 @@ export class AudioEngine extends EventEmitter<AudioEngineEventMap> {
   }
 
   /**
+   * Load a pre-decoded AudioBuffer directly (e.g. from procedural generation).
+   * Skips file fetching and decoding — transitions straight to READY.
+   */
+  loadBuffer(audioBuffer: AudioBuffer): void {
+    this.releaseSource();
+    this.track = null;
+    this.pausedAt = 0;
+
+    // Ensure we have an AudioContext
+    this.getOrCreateContext();
+
+    this.track = {
+      buffer: audioBuffer,
+      duration: audioBuffer.duration,
+      sampleRate: audioBuffer.sampleRate,
+      channels: audioBuffer.numberOfChannels,
+    };
+
+    this.setState(AudioEngineState.READY);
+    this.emit(AudioEngineEvent.LOADED, {
+      duration: audioBuffer.duration,
+      sampleRate: audioBuffer.sampleRate,
+      channels: audioBuffer.numberOfChannels,
+    });
+  }
+
+  /**
    * Begin or resume playback.
    * Resumes from the paused position if previously paused.
    * 

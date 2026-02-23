@@ -16,6 +16,7 @@ import { LoginScreen } from './Auth/LoginScreen';
 import { AccountButton } from './Auth/AccountButton';
 import { PreviewBanner } from './Preview/PreviewBanner';
 import { UpdateNotification } from './UpdateNotification';
+import { LandingPage } from './Landing/LandingPage';
 import { submitScore, attachOnlineListener } from '../lib/scoreSync';
 import { auth, firebaseEnabled } from '../firebase';
 import '../styles/global.css';
@@ -163,6 +164,8 @@ export function App() {
     attachOnlineListener();
   }, []);
 
+  // In preview mode, show the landing page first
+  const [showLanding, setShowLanding] = useState<boolean>(IS_PREVIEW);
   const [appState, setAppState] = useState<AppState>('menu');
   const [isLoadingBeatmap, setIsLoadingBeatmap] = useState(false);
   const [beatmapProgress, setBeatmapProgress] = useState(0);
@@ -1469,6 +1472,11 @@ export function App() {
 
   // ── Render ─────────────────────────────────────────────────────────────
   const isPlaying = appState === 'playing' || appState === 'game-over' || appState === 'builder-test-complete';
+
+  // If landing page is active (preview mode), render it instead of the app
+  if (showLanding) {
+    return <LandingPage onEnterApp={() => setShowLanding(false)} />;
+  }
 
   return (
     <div className="app">

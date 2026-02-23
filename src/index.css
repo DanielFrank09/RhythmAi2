@@ -74,3 +74,19 @@
     background: linear-gradient(180deg, rgba(241, 245, 249, 1), rgba(186, 230, 253, 0.95));
   }
 }
+
+/* ── Landing page floating-note particles ─────────────────────────── */
+@keyframes float-up {
+  0% {
+    transform: translateY(0) rotate(0deg);
+    opacity: var(--particle-opacity, 0.12);
+  }
+  100% {
+    transform: translateY(-110vh) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+.animate-float-up {
+  animation: float-up linear infinite;
+}

@@ -101,7 +101,9 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'Rhythm AI',
-    icon: path.join(__dirname, '../build-resources/icon.png'),
+    icon: IS_DEV
+      ? path.join(__dirname, '../public/icon.png')
+      : path.join(__dirname, '../dist/icon.png'),
     backgroundColor: '#0a0a0a',
     show: false,
     webPreferences: {

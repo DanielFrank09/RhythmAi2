@@ -18,6 +18,8 @@ import {
   type OfflineScoreEntry,
   enqueueOfflineScore,
   drainOfflineScoreQueue,
+  writeOfflineScoreQueue,
+  readOfflineScoreQueue,
 } from './localSongLibrary';
 
 export interface ScoreSubmission {
@@ -153,7 +155,6 @@ export async function syncOfflineScores(): Promise<number> {
 
   // Re-queue failed entries
   if (failedEntries.length > 0) {
-    const { writeOfflineScoreQueue, readOfflineScoreQueue } = await import('./localSongLibrary');
     const currentQueue = await readOfflineScoreQueue();
     await writeOfflineScoreQueue([...currentQueue, ...failedEntries]);
   }
