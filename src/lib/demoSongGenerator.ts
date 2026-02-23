@@ -209,8 +209,8 @@ export async function generateDemoSong(audioCtx: AudioContext): Promise<AudioBuf
   const R = buffer.getChannelData(1);
 
   // ── Layer 1: Kick on every beat ────────────────────────────────────
-  // Bars 0-1: no kick (intro). Bars 2+: four-on-the-floor.
-  for (let bar = 2; bar < BARS; bar++) {
+  // Kick starts immediately for instant energy.
+  for (let bar = 0; bar < BARS; bar++) {
     for (let beat = 0; beat < 4; beat++) {
       const time = (bar * 4 + beat) * BEAT;
       writeKick(L, R, sr, time);
@@ -218,8 +218,8 @@ export async function generateDemoSong(audioCtx: AudioContext): Promise<AudioBuf
   }
 
   // ── Layer 2: Hi-hats — 8th notes with accent on off-beats ─────────
-  // Start at bar 2
-  for (let bar = 2; bar < BARS; bar++) {
+  // Start at bar 1
+  for (let bar = 1; bar < BARS; bar++) {
     for (let eighth = 0; eighth < 8; eighth++) {
       const time = (bar * 4 + eighth * 0.5) * BEAT;
       const velocity = eighth % 2 === 0 ? 0.5 : 1.0;
@@ -228,14 +228,14 @@ export async function generateDemoSong(audioCtx: AudioContext): Promise<AudioBuf
   }
 
   // ── Layer 3: Snare on beats 2 and 4 ───────────────────────────────
-  for (let bar = 4; bar < BARS; bar++) {
+  for (let bar = 2; bar < BARS; bar++) {
     writeSnare(L, R, sr, (bar * 4 + 1) * BEAT);
     writeSnare(L, R, sr, (bar * 4 + 3) * BEAT);
   }
 
   // ── Layer 4: Bass line — one note per beat, pattern cycles every 4 bars
-  // Starts at bar 4, bass enters with the snare
-  for (let bar = 4; bar < BARS; bar++) {
+  // Starts at bar 2, bass enters with the snare
+  for (let bar = 2; bar < BARS; bar++) {
     const pattern = BASS_PATTERNS[bar % 4];
     for (let beat = 0; beat < 4; beat++) {
       const time = (bar * 4 + beat) * BEAT;
@@ -247,9 +247,9 @@ export async function generateDemoSong(audioCtx: AudioContext): Promise<AudioBuf
   }
 
   // ── Layer 5: Synth lead melody — 8th notes ────────────────────────
-  // A section: bars 8-19, B section: bars 20-35, outro: bars 36-39 (no melody)
-  for (let bar = 8; bar < 36; bar++) {
-    const melodySet = bar < 20 ? MELODY_A : MELODY_B;
+  // A section: bars 4-19, B section: bars 20-35, outro: bars 36-39 (no melody)
+  for (let bar = 4; bar < 36; bar++) {
+    const melodySet = bar < 16 ? MELODY_A : MELODY_B;
     const pattern = melodySet[bar % 4];
     for (let eighth = 0; eighth < 8; eighth++) {
       const time = (bar * 4 + eighth * 0.5) * BEAT;
@@ -261,8 +261,8 @@ export async function generateDemoSong(audioCtx: AudioContext): Promise<AudioBuf
   }
 
   // ── Layer 6: Pad chords — whole bar durations ─────────────────────
-  // Starts at bar 2 for warmth, runs throughout
-  for (let bar = 2; bar < BARS - 1; bar++) {
+  // Starts immediately for warmth
+  for (let bar = 0; bar < BARS - 1; bar++) {
     const chord = PAD_CHORDS[bar % 4];
     const time = bar * 4 * BEAT;
     const dur = 4 * BEAT * 0.95;

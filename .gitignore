@@ -50,3 +50,9 @@ release/
 dist-electron/
 *.exe
 *.asar
+
+# Build artifacts - Electron output, never commit these
+release/
+dist-electron/
+
+release2/

@@ -73,9 +73,9 @@ export function GamePreview() {
       engineRef.current?.dispose();
       const ge = new GameEngine(canvas, audio, {
         laneCount: 4,
-        scrollSpeed: 700,
+        scrollSpeed: 450,
         keyBindings: ['d', 'f', 'j', 'k'],
-        hitWindow: { perfect: 0.08, good: 0.16 },
+        hitWindow: { perfect: 0.15, good: 0.30 },
         targetFPS: TargetFPS.FPS_60,
       });
       engineRef.current = ge;
@@ -134,7 +134,7 @@ export function GamePreview() {
       {/* Label */}
       <div className="flex items-center justify-between mb-3 px-1">
         <span className="text-sm font-medium text-game-muted">
-          Demo Track — <span className="text-game-accent">Medium</span>
+          Demo Track — <span className="text-game-accent">Easy</span>
         </span>
         {phase === 'playing' && (
           <button

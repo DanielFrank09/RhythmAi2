@@ -329,7 +329,9 @@ app.whenReady().then(() => {
   registerLocalSongProtocol();
   createWindow();
 
-  if (!IS_DEV) setupAutoUpdater(mainWindow!);
+  if (!IS_DEV) {
+    setupAutoUpdater(mainWindow!).catch(() => { /* auto-updater is optional */ });
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

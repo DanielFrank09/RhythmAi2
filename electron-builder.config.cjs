@@ -85,8 +85,8 @@ module.exports = {
   // ── Auto-update (GitHub Releases) ──────────────────────
   publish: {
     provider: 'github',
-    owner: 'YOUR_GITHUB_USERNAME',
-    repo: 'rhythm-ai',
+    owner: 'danielfrankin85-blip',
+    repo: 'RhythmAi',
     releaseType: 'release',
   },
 
@@ -100,3 +100,4 @@ module.exports = {
     },
   ],
 };
+

@@ -1,48 +1,65 @@
-import { BrowserWindow, ipcMain } from 'electron';
-import { autoUpdater } from 'electron-updater';
-import log from 'electron-log';
+﻿import { BrowserWindow, ipcMain } from 'electron';
 
-autoUpdater.logger = log;
-autoUpdater.autoDownload = true;
-autoUpdater.autoInstallOnAppQuit = true;
+/**
+ * Sets up auto-updater using electron-updater.
+ * Uses dynamic import so the app still launches even if the module
+ * is unavailable (e.g. unsigned / dev builds).
+ */
+export async function setupAutoUpdater(mainWindow: BrowserWindow) {
+  try {
+    // Dynamic import avoids ESM/CJS named-export crash
+    const eu: any = await import('electron-updater');
+    const autoUpdater = eu.autoUpdater ?? eu.default?.autoUpdater ?? eu.default;
 
-export function setupAutoUpdater(mainWindow: BrowserWindow) {
-  // Check for updates on startup
-  autoUpdater.checkForUpdatesAndNotify().catch((err) => {
-    log.error('Auto-update check failed:', err);
-  });
+    if (!autoUpdater || typeof autoUpdater.checkForUpdatesAndNotify !== 'function') {
+      console.log('[Rhythm AI] autoUpdater export not resolved, skipping');
+      return;
+    }
 
-  // Periodically check (every 4 hours)
-  setInterval(
-    () => {
-      autoUpdater.checkForUpdatesAndNotify().catch((err) => {
+    let log: any = console;
+    try {
+      const logMod: any = await import('electron-log');
+      log = logMod.default ?? logMod;
+    } catch { /* electron-log optional */ }
+
+    autoUpdater.logger = log;
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+
+    autoUpdater.checkForUpdatesAndNotify().catch((err: any) => {
+      log.error('Auto-update check failed:', err);
+    });
+
+    setInterval(() => {
+      autoUpdater.checkForUpdatesAndNotify().catch((err: any) => {
         log.error('Periodic auto-update check failed:', err);
       });
-    },
-    4 * 60 * 60 * 1000,
-  );
+    }, 4 * 60 * 60 * 1000);
 
-  // Forward events to renderer
-  autoUpdater.on('update-available', (info) => {
-    log.info('Update available:', info.version);
-    mainWindow.webContents.send('update-available', { version: info.version });
-  });
+    autoUpdater.on('update-available', (info: any) => {
+      log.info('Update available:', info.version);
+      mainWindow.webContents.send('update-available', { version: info.version });
+    });
 
-  autoUpdater.on('download-progress', (progress) => {
-    mainWindow.webContents.send('download-progress', { percent: progress.percent });
-  });
+    autoUpdater.on('download-progress', (progress: any) => {
+      mainWindow.webContents.send('download-progress', { percent: progress.percent });
+    });
 
-  autoUpdater.on('update-downloaded', (info) => {
-    log.info('Update downloaded:', info.version);
-    mainWindow.webContents.send('update-downloaded', { version: info.version });
-  });
+    autoUpdater.on('update-downloaded', (info: any) => {
+      log.info('Update downloaded:', info.version);
+      mainWindow.webContents.send('update-downloaded', { version: info.version });
+    });
 
-  autoUpdater.on('error', (err) => {
-    log.error('Auto-updater error:', err);
-  });
+    autoUpdater.on('error', (err: any) => {
+      log.error('Auto-updater error:', err);
+    });
 
-  // Listen for manual install request from renderer
-  ipcMain.on('install-update', () => {
-    autoUpdater.quitAndInstall(false, true);
-  });
+    ipcMain.on('install-update', () => {
+      autoUpdater.quitAndInstall(false, true);
+    });
+
+    log.info('[Rhythm AI] Auto-updater initialised');
+  } catch (err) {
+    console.log('[Rhythm AI] Auto-updater not available:', (err as Error).message);
+  }
 }
