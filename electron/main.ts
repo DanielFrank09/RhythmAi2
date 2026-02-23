@@ -302,6 +302,19 @@ ipcMain.handle('change-songs-dir', async () => {
   return chosen;
 });
 
+// ── Built-in audio (songs bundled in dist/music/) ────────────────────
+ipcMain.handle('read-builtin-audio', async (_event, relativePath: string) => {
+  // relativePath is e.g. '/music/Airplane_Mode_320k.mp3'
+  // Normalise separators and strip leading slash so path.join works
+  const clean = relativePath.replace(/^[/\\]+/, '').replace(/[/\\]+/g, path.sep);
+  const filePath = path.join(DIST, clean);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Built-in audio not found: ${filePath}`);
+  }
+  const buffer = fs.readFileSync(filePath);
+  return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+});
+
 // ── External links ───────────────────────────────────────────────────
 ipcMain.handle('open-external', async (_event, url: string) => {
   await shell.openExternal(url);

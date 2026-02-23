@@ -67,6 +67,10 @@ const electronAPI = {
   writeOfflineScoreQueue: (queue: unknown[]): Promise<void> =>
     ipcRenderer.invoke('write-offline-score-queue', queue),
 
+  // Built-in audio (songs bundled with the app)
+  readBuiltinAudio: (relativePath: string): Promise<ArrayBuffer> =>
+    ipcRenderer.invoke('read-builtin-audio', relativePath),
+
   // External
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('open-external', url),
 

@@ -57,6 +57,9 @@ interface ElectronAPI {
   readOfflineScoreQueue(): Promise<unknown[]>;
   writeOfflineScoreQueue(queue: unknown[]): Promise<void>;
 
+  // Built-in audio (bundled songs)
+  readBuiltinAudio(relativePath: string): Promise<ArrayBuffer>;
+
   // External
   openExternal(url: string): Promise<void>;
 

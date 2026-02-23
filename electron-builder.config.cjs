@@ -16,6 +16,12 @@ module.exports = {
     // Include only production node_modules if needed
   ],
 
+  // Unpack large music files from ASAR so they can be streamed without
+  // decompressing the whole archive first
+  asarUnpack: [
+    'dist/music/**/*',
+  ],
+
   // Assets not bundled by Vite that need to be in the asar
   extraResources: [
     {
@@ -100,4 +106,6 @@ module.exports = {
     },
   ],
 };
+
+
 

@@ -165,7 +165,6 @@ export function App() {
   }, []);
 
   // In preview mode, show the landing page first
-  const [showLanding, setShowLanding] = useState<boolean>(IS_PREVIEW);
   const [appState, setAppState] = useState<AppState>('menu');
   const [isLoadingBeatmap, setIsLoadingBeatmap] = useState(false);
   const [beatmapProgress, setBeatmapProgress] = useState(0);
@@ -1474,8 +1473,8 @@ export function App() {
   const isPlaying = appState === 'playing' || appState === 'game-over' || appState === 'builder-test-complete';
 
   // If landing page is active (preview mode), render it instead of the app
-  if (showLanding) {
-    return <LandingPage onEnterApp={() => setShowLanding(false)} />;
+  if (IS_PREVIEW) {
+    return <LandingPage />;
   }
 
   return (

@@ -56,7 +56,7 @@ const STEPS = [
 
 // ── Component ────────────────────────────────────────────────────────
 
-export function LandingPage({ onEnterApp }: { onEnterApp: () => void }) {
+export function LandingPage() {
   const [particles] = useState(generateParticles);
   const demoRef = useRef<HTMLDivElement>(null);
 
@@ -118,12 +118,14 @@ export function LandingPage({ onEnterApp }: { onEnterApp: () => void }) {
             >
               Play Demo
             </button>
-            <button
-              onClick={onEnterApp}
+            <a
+              href={DOWNLOAD_LINKS.releasesPage}
+              target="_blank"
+              rel="noreferrer"
               className="px-4 py-2 text-sm font-semibold rounded-lg bg-game-accent/10 text-game-accent hover:bg-game-accent/20 transition-colors border border-game-accent/20"
             >
-              Open Full App
-            </button>
+              Download
+            </a>
           </div>
         </div>
       </nav>

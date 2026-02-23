@@ -1284,6 +1284,17 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
           onStartGame(file, selectedDifficulty, selectedSong.id, selectedSong.name, rate, mods);
           return;
         }
+        // Electron built-in songs: /music/ paths don't resolve correctly from file:// origin
+        // so we read them via IPC from the app's bundled dist/music/ directory
+        if (isElectronEnv() && selectedSong.path.startsWith('/music/')) {
+          const api = (window as any).electronAPI;
+          const arrayBuffer: ArrayBuffer = await api.readBuiltinAudio(selectedSong.path);
+          const blob = new Blob([arrayBuffer], { type: 'audio/mpeg' });
+          const filename = selectedSong.path.split('/').pop() ?? 'song.mp3';
+          const file = new File([blob], filename, { type: 'audio/mpeg' });
+          onStartGame(file, selectedDifficulty, selectedSong.id, selectedSong.name, rate, mods);
+          return;
+        }
         const response = await fetch(selectedSong.path);
         if (!response.ok) {
           console.error('Failed to load song:', selectedSong.name);
