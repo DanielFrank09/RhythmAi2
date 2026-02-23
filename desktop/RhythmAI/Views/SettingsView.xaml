@@ -1,0 +1,132 @@
+<UserControl x:Class="RhythmAI.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{StaticResource BgBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="30">
+        <StackPanel MaxWidth="600" HorizontalAlignment="Center">
+
+            <!-- Header -->
+            <Grid Margin="0,0,0,24">
+                <TextBlock Text="Settings" FontSize="28" FontWeight="Bold"
+                           Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                <Button Content="Back" Click="Back_Click" HorizontalAlignment="Right"
+                        Style="{StaticResource ExitButton}" Padding="16,8"/>
+            </Grid>
+
+            <!-- Key Bindings -->
+            <TextBlock Text="KEY BINDINGS" FontSize="13" FontWeight="SemiBold"
+                       Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8"/>
+            <Border Background="{StaticResource PanelBrush}" CornerRadius="8" Padding="16" Margin="0,0,0,20">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Lane 1" Foreground="{StaticResource MutedBrush}" FontSize="12" HorizontalAlignment="Center"/>
+                    <TextBlock Grid.Row="0" Grid.Column="1" Text="Lane 2" Foreground="{StaticResource MutedBrush}" FontSize="12" HorizontalAlignment="Center"/>
+                    <TextBlock Grid.Row="0" Grid.Column="2" Text="Lane 3" Foreground="{StaticResource MutedBrush}" FontSize="12" HorizontalAlignment="Center"/>
+                    <TextBlock Grid.Row="0" Grid.Column="3" Text="Lane 4" Foreground="{StaticResource MutedBrush}" FontSize="12" HorizontalAlignment="Center"/>
+                    <TextBox Grid.Row="1" Grid.Column="0" x:Name="Key1" Width="60" HorizontalAlignment="Center" Margin="4" TextAlignment="Center"/>
+                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="Key2" Width="60" HorizontalAlignment="Center" Margin="4" TextAlignment="Center"/>
+                    <TextBox Grid.Row="1" Grid.Column="2" x:Name="Key3" Width="60" HorizontalAlignment="Center" Margin="4" TextAlignment="Center"/>
+                    <TextBox Grid.Row="1" Grid.Column="3" x:Name="Key4" Width="60" HorizontalAlignment="Center" Margin="4" TextAlignment="Center"/>
+                </Grid>
+            </Border>
+
+            <!-- Audio -->
+            <TextBlock Text="AUDIO" FontSize="13" FontWeight="SemiBold"
+                       Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8"/>
+            <Border Background="{StaticResource PanelBrush}" CornerRadius="8" Padding="16" Margin="0,0,0,20">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <TextBlock Text="Music Volume" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Slider x:Name="MusicVolume" Width="180" Minimum="0" Maximum="1"
+                                    VerticalAlignment="Center" ValueChanged="Volume_Changed"/>
+                            <TextBlock x:Name="MusicVolLabel" Width="40" TextAlignment="Right"
+                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                    <Grid>
+                        <TextBlock Text="SFX Volume" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Slider x:Name="SfxVolume" Width="180" Minimum="0" Maximum="1"
+                                    VerticalAlignment="Center" ValueChanged="Volume_Changed"/>
+                            <TextBlock x:Name="SfxVolLabel" Width="40" TextAlignment="Right"
+                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Gameplay -->
+            <TextBlock Text="GAMEPLAY" FontSize="13" FontWeight="SemiBold"
+                       Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8"/>
+            <Border Background="{StaticResource PanelBrush}" CornerRadius="8" Padding="16" Margin="0,0,0,20">
+                <StackPanel>
+                    <!-- Target FPS -->
+                    <Grid Margin="0,0,0,12">
+                        <TextBlock Text="Target FPS" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Slider x:Name="TargetFps" Width="180" Minimum="30" Maximum="240"
+                                    VerticalAlignment="Center" IsSnapToTickEnabled="True" TickFrequency="10"/>
+                            <TextBlock x:Name="FpsLabel" Width="40" TextAlignment="Right"
+                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Health bar colour -->
+                    <Grid Margin="0,0,0,12">
+                        <TextBlock Text="Health Bar Color" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <RadioButton x:Name="HcGreen"  GroupName="Hc" Tag="#22c55e" Click="HealthColor_Click" Margin="4,0">
+                                <Ellipse Width="24" Height="24" Fill="#22c55e"/>
+                            </RadioButton>
+                            <RadioButton x:Name="HcBlue"   GroupName="Hc" Tag="#3b82f6" Click="HealthColor_Click" Margin="4,0">
+                                <Ellipse Width="24" Height="24" Fill="#3b82f6"/>
+                            </RadioButton>
+                            <RadioButton x:Name="HcPurple" GroupName="Hc" Tag="#a855f7" Click="HealthColor_Click" Margin="4,0">
+                                <Ellipse Width="24" Height="24" Fill="#a855f7"/>
+                            </RadioButton>
+                            <RadioButton x:Name="HcRed"    GroupName="Hc" Tag="#ef4444" Click="HealthColor_Click" Margin="4,0">
+                                <Ellipse Width="24" Height="24" Fill="#ef4444"/>
+                            </RadioButton>
+                            <RadioButton x:Name="HcWhite"  GroupName="Hc" Tag="#f8fafc" Click="HealthColor_Click" Margin="4,0">
+                                <Ellipse Width="24" Height="24" Fill="#f8fafc"/>
+                            </RadioButton>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Miss health dip -->
+                    <Grid Margin="0,0,0,12">
+                        <TextBlock Text="Miss Health Dip" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                        <CheckBox x:Name="MissHealthDip" HorizontalAlignment="Right"
+                                  Foreground="{StaticResource TextBrush}"/>
+                    </Grid>
+
+                    <!-- Ghost key -->
+                    <Grid Margin="0,0,0,12">
+                        <TextBlock Text="Ghost Key (show pressed)" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                        <CheckBox x:Name="GhostKey" HorizontalAlignment="Right"
+                                  Foreground="{StaticResource TextBrush}"/>
+                    </Grid>
+
+                    <!-- Backtick retry -->
+                    <Grid>
+                        <TextBlock Text="Backtick (`) Instant Retry" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                        <CheckBox x:Name="BacktickRetry" HorizontalAlignment="Right"
+                                  Foreground="{StaticResource TextBrush}"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Save button -->
+            <Button Content="Save Settings" Click="Save_Click"
+                    Style="{StaticResource AccentButton}" Padding="24,10"
+                    FontSize="15" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
