@@ -1,6 +1,8 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useState, useEffect } from 'react';
 import { TargetFPS } from '../../engine/GameEngine';
 import { useIsMobile } from '../../hooks/useIsMobile'; // MOBILE: responsive layout
+
+const IS_ELECTRON = !!(window as any).electronAPI?.isElectron;
 
 const HEALTH_BAR_COLOR_OPTIONS: Array<{
   value: 'green' | 'red' | 'blue' | 'yellow' | 'white';
@@ -47,6 +49,17 @@ interface SettingsProps {
 export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange, keyBindings, onKeyBindingsChange, musicVolume, onMusicVolumeChange, sfxVolume, onSfxVolumeChange, missDipEnabled, onMissDipEnabledChange, ghostKeyEnabled, onGhostKeyEnabledChange, healthBarColor, onHealthBarColorChange, menuLightMode, onMenuLightModeChange, backtickRetryEnabled, onBacktickRetryChange, onClose }) => {
   const [editingLane, setEditingLane] = useState<number | null>(null);
   const isMobile = useIsMobile(); // MOBILE: drives all ≤768px layout switches
+
+  // Window mode state (Electron only)
+  const [windowMode, setWindowMode] = useState<string>('fullscreen');
+  useEffect(() => {
+    if (!IS_ELECTRON) return;
+    window.electronAPI?.getWindowMode().then(m => setWindowMode(m));
+  }, []);
+  const handleWindowModeChange = (mode: string) => {
+    setWindowMode(mode);
+    window.electronAPI?.setWindowMode(mode);
+  };
 
   // MOBILE: hex values for the health bar color swatch picker buttons
   const HEALTH_BAR_SWATCHES: Record<typeof healthBarColor, string> = {
@@ -118,6 +131,33 @@ export const Settings: React.FC<SettingsProps> = memo(({ currentFPS, onFPSChange
             ))}
           </div>
         </div>
+
+        {/* Window Mode — Electron only */}
+        {IS_ELECTRON && (
+          <div className="settings__section">
+            <h3 className="settings__section-title">Window Mode</h3>
+            <p className="settings__section-desc">
+              Choose how the app window is displayed. Changes apply immediately.
+            </p>
+            <div className="settings__fps-options flex flex-wrap">
+              {[
+                { value: 'fullscreen', label: 'Fullscreen', description: 'Exclusive fullscreen' },
+                { value: 'borderless', label: 'Borderless', description: 'Borderless fullscreen' },
+                { value: 'windowed', label: 'Windowed', description: 'Resizable window' },
+              ].map((option) => (
+                <button
+                  key={option.value}
+                  className={`settings__fps-option ${windowMode === option.value ? 'active' : ''}`}
+                  onClick={() => handleWindowModeChange(option.value)}
+                  style={{ flex: '1 1 0' }}
+                >
+                  <div className="settings__fps-label">{option.label}</div>
+                  <div className="settings__fps-desc">{option.description}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="settings__section">
           <h3 className="settings__section-title">Key Bindings</h3>

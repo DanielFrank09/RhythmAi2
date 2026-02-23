@@ -93,8 +93,53 @@ function computeSongId(filename: string, durationSeconds: number): string {
   return `song_${(djb2(input) >>> 0).toString(36)}`;
 }
 
+// ── Window mode helpers ──────────────────────────────────────────────
+type WindowMode = 'fullscreen' | 'borderless' | 'windowed';
+
+function readWindowMode(): WindowMode {
+  const settingsFile = getSettingsPath();
+  if (fs.existsSync(settingsFile)) {
+    try {
+      const s = JSON.parse(fs.readFileSync(settingsFile, 'utf-8'));
+      if (s.windowMode === 'borderless' || s.windowMode === 'windowed') return s.windowMode;
+    } catch { /* fall through */ }
+  }
+  return 'fullscreen'; // default
+}
+
+function saveWindowMode(mode: WindowMode): void {
+  const settingsFile = getSettingsPath();
+  let settings: Record<string, unknown> = {};
+  if (fs.existsSync(settingsFile)) {
+    try { settings = JSON.parse(fs.readFileSync(settingsFile, 'utf-8')); } catch { /* */ }
+  }
+  settings.windowMode = mode;
+  fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
+}
+
+function applyWindowMode(win: BrowserWindow, mode: WindowMode): void {
+  switch (mode) {
+    case 'fullscreen':
+      win.setSimpleFullScreen(false);
+      win.setFullScreen(true);
+      break;
+    case 'borderless':
+      win.setFullScreen(false);
+      win.setSimpleFullScreen(true);
+      break;
+    case 'windowed':
+      win.setFullScreen(false);
+      win.setSimpleFullScreen(false);
+      win.setSize(1280, 800);
+      win.center();
+      break;
+  }
+}
+
 // ── Window creation ──────────────────────────────────────────────────
 function createWindow() {
+  const savedMode = readWindowMode();
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -106,6 +151,8 @@ function createWindow() {
       : path.join(__dirname, '../dist/icon.png'),
     backgroundColor: '#0a0a0a',
     show: false,
+    fullscreen: savedMode === 'fullscreen',
+    simpleFullscreen: savedMode === 'borderless',
     webPreferences: {
       preload: PRELOAD,
       contextIsolation: true,
@@ -115,7 +162,13 @@ function createWindow() {
     },
   });
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+    // Apply mode after show to handle borderless on macOS
+    if (savedMode === 'borderless') {
+      applyWindowMode(mainWindow!, 'borderless');
+    }
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -318,6 +371,15 @@ ipcMain.handle('read-builtin-audio', async (_event, relativePath: string) => {
 // ── External links ───────────────────────────────────────────────────
 ipcMain.handle('open-external', async (_event, url: string) => {
   await shell.openExternal(url);
+});
+
+// ── Window mode ──────────────────────────────────────────────────────
+ipcMain.handle('get-window-mode', () => readWindowMode());
+
+ipcMain.handle('set-window-mode', async (_event, mode: string) => {
+  if (mode !== 'fullscreen' && mode !== 'borderless' && mode !== 'windowed') return;
+  saveWindowMode(mode as WindowMode);
+  if (mainWindow) applyWindowMode(mainWindow, mode as WindowMode);
 });
 
 // ── Offline score queue ──────────────────────────────────────────────

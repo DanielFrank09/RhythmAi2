@@ -63,6 +63,10 @@ interface ElectronAPI {
   // External
   openExternal(url: string): Promise<void>;
 
+  // Window mode
+  getWindowMode(): Promise<string>;
+  setWindowMode(mode: string): Promise<void>;
+
   // Auto-updater events
   onUpdateAvailable(callback: (info: { version: string }) => void): () => void;
   onUpdateDownloaded(callback: (info: { version: string }) => void): () => void;

@@ -2,6 +2,7 @@
  * LoginScreen — full-screen auth gate shown before the user can access the game.
  *
  * Supports: email/password, Google OAuth, guest (anonymous).
+ * In Electron: no guest option — account required for cloud sync.
  * In preview mode: shows a limited "demo" option with the preview banner.
  */
 import { useState, useCallback } from 'react';
@@ -17,6 +18,7 @@ import {
 type AuthMode = 'login' | 'register' | 'forgot-password';
 
 const IS_PREVIEW = import.meta.env.VITE_PREVIEW_MODE === 'true';
+const IS_ELECTRON = !!(window as any).electronAPI?.isElectron;
 
 interface LoginScreenProps {
   /** Called after successful authentication */
@@ -116,14 +118,35 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
   }
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-gradient-to-br from-gray-950 via-gray-900 to-purple-950">
-      <div className="w-full max-w-md mx-4 space-y-6">
+    <div className={`fixed inset-0 flex items-center justify-center ${
+      IS_ELECTRON
+        ? 'bg-gradient-to-br from-gray-950 via-indigo-950 to-purple-950'
+        : 'bg-gradient-to-br from-gray-950 via-gray-900 to-purple-950'
+    }`}>
+      {/* Electron: subtle animated background accents */}
+      {IS_ELECTRON && (
+        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+          <div className="absolute -top-1/4 -left-1/4 w-1/2 h-1/2 rounded-full bg-purple-600/10 blur-3xl animate-pulse" />
+          <div className="absolute -bottom-1/4 -right-1/4 w-1/2 h-1/2 rounded-full bg-blue-600/10 blur-3xl animate-pulse" style={{ animationDelay: '1s' }} />
+          <div className="absolute top-1/3 right-1/4 w-1/3 h-1/3 rounded-full bg-cyan-600/5 blur-3xl animate-pulse" style={{ animationDelay: '2s' }} />
+        </div>
+      )}
+      <div className="w-full max-w-md mx-4 space-y-6 relative z-10">
         {/* Header */}
         <div className="text-center">
-          <h1 className="text-5xl font-bold text-white mb-2">🎸 Rhythm AI</h1>
+          <h1 className={`font-bold text-white mb-2 ${IS_ELECTRON ? 'text-6xl' : 'text-5xl'}`}>
+            {IS_ELECTRON ? '🎸' : '🎸'} Rhythm AI
+          </h1>
+          {IS_ELECTRON && (
+            <p className="text-sm text-purple-300/80 mb-3 tracking-wider uppercase">Desktop Edition</p>
+          )}
           <p className="text-gray-400">
-            {mode === 'login' && 'Welcome back! Sign in to sync your scores.'}
-            {mode === 'register' && 'Create an account to save your progress.'}
+            {mode === 'login' && (IS_ELECTRON
+              ? 'Sign in to sync your scores across devices.'
+              : 'Welcome back! Sign in to sync your scores.')}
+            {mode === 'register' && (IS_ELECTRON
+              ? 'Create your account to save progress everywhere.'
+              : 'Create an account to save your progress.')}
             {mode === 'forgot-password' && "Enter your email and we'll send a reset link."}
           </p>
           {IS_PREVIEW && (
@@ -134,7 +157,11 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
         </div>
 
         {/* Card */}
-        <div className="bg-gray-900/80 backdrop-blur border border-gray-700/50 rounded-2xl p-6 shadow-2xl">
+        <div className={`backdrop-blur border rounded-2xl p-6 shadow-2xl ${
+          IS_ELECTRON
+            ? 'bg-gray-900/60 border-purple-500/20 shadow-purple-900/20'
+            : 'bg-gray-900/80 border-gray-700/50'
+        }`}>
           {error && (
             <div className="mb-4 p-3 rounded-lg bg-red-900/40 border border-red-700 text-red-300 text-sm">
               {error}
@@ -208,7 +235,11 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
                 <button
                   onClick={handleGoogle}
                   disabled={loading}
-                  className="w-full py-3 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-white font-semibold transition-colors flex items-center justify-center gap-2"
+                  className={`w-full py-3 rounded-xl border text-white font-semibold transition-colors flex items-center justify-center gap-2 ${
+                    IS_ELECTRON
+                      ? 'bg-gray-800/80 hover:bg-gray-700/80 border-purple-500/20 hover:border-purple-500/40'
+                      : 'bg-gray-800 hover:bg-gray-700 border-gray-700'
+                  }`}
                 >
                   <svg className="w-5 h-5" viewBox="0 0 24 24">
                     <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" />
@@ -219,13 +250,16 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
                   Continue with Google
                 </button>
 
-                <button
-                  onClick={handleGuest}
-                  disabled={loading}
-                  className="w-full py-3 rounded-xl bg-gray-800/50 hover:bg-gray-700/50 border border-gray-700/50 text-gray-400 hover:text-white font-medium transition-colors text-sm"
-                >
-                  Continue as Guest
-                </button>
+                {/* Guest option — hidden in Electron (account required for cloud sync) */}
+                {!IS_ELECTRON && (
+                  <button
+                    onClick={handleGuest}
+                    disabled={loading}
+                    className="w-full py-3 rounded-xl bg-gray-800/50 hover:bg-gray-700/50 border border-gray-700/50 text-gray-400 hover:text-white font-medium transition-colors text-sm"
+                  >
+                    Continue as Guest
+                  </button>
+                )}
               </div>
             </>
           )}

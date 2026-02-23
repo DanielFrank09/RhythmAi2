@@ -74,6 +74,10 @@ const electronAPI = {
   // External
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('open-external', url),
 
+  // Window mode (fullscreen, borderless, windowed)
+  getWindowMode: (): Promise<string> => ipcRenderer.invoke('get-window-mode'),
+  setWindowMode: (mode: string): Promise<void> => ipcRenderer.invoke('set-window-mode', mode),
+
   // Auto-updater events
   onUpdateAvailable: (callback: (info: { version: string }) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, info: { version: string }) =>
