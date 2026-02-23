@@ -15,11 +15,13 @@ const BASE = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/releases`;
 
 export const DOWNLOAD_LINKS = {
   /** Windows NSIS installer (.exe) — primary/default download */
-  windows: `${BASE}/download/${VERSION}/Rhythm.AI-Setup-${V}.exe`,
-  /** macOS universal .dmg */
-  mac: `${BASE}/download/${VERSION}/Rhythm.AI-${V}.dmg`,
+  windows: `${BASE}/download/${VERSION}/RhythmAI-Setup-${V}.exe`,
+  /** macOS Apple Silicon (M1/M2/M3/M4) .dmg */
+  macArm: `${BASE}/download/${VERSION}/RhythmAI-${V}-arm64.dmg`,
+  /** macOS Intel .dmg */
+  macX64: `${BASE}/download/${VERSION}/RhythmAI-${V}-x64.dmg`,
   /** Linux x64 .AppImage */
-  linux: `${BASE}/download/${VERSION}/Rhythm.AI-${V}.AppImage`,
+  linux: `${BASE}/download/${VERSION}/RhythmAI-${V}.AppImage`,
   /** GitHub Releases page (all assets) */
   releasesPage: `${BASE}/latest`,
 } as const;

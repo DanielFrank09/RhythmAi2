@@ -157,13 +157,23 @@ export function LandingPage() {
             <span className="absolute inset-0 rounded-xl ring-2 ring-game-accent/0 group-hover:ring-game-accent/40 transition-all" />
           </a>
           <a
-            href={DOWNLOAD_LINKS.mac}
+            href={DOWNLOAD_LINKS.macArm}
             className="group relative inline-flex items-center gap-3 px-8 py-4 rounded-xl bg-white text-gray-900 font-bold text-base hover:scale-105 transition-transform shadow-lg shadow-white/10"
           >
             <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
               <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/>
             </svg>
-            macOS
+            macOS (Apple Silicon)
+            <span className="absolute inset-0 rounded-xl ring-2 ring-white/0 group-hover:ring-white/30 transition-all" />
+          </a>
+          <a
+            href={DOWNLOAD_LINKS.macX64}
+            className="group relative inline-flex items-center gap-3 px-8 py-4 rounded-xl bg-white/90 text-gray-900 font-bold text-base hover:scale-105 transition-transform shadow-lg shadow-white/10"
+          >
+            <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/>
+            </svg>
+            macOS (Intel)
             <span className="absolute inset-0 rounded-xl ring-2 ring-white/0 group-hover:ring-white/30 transition-all" />
           </a>
           <a
@@ -215,10 +225,16 @@ export function LandingPage() {
               Download for Windows
             </a>
             <a
-              href={DOWNLOAD_LINKS.mac}
+              href={DOWNLOAD_LINKS.macArm}
               className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white text-gray-900 font-bold hover:scale-105 transition-transform"
             >
-              macOS
+              macOS (Apple Silicon)
+            </a>
+            <a
+              href={DOWNLOAD_LINKS.macX64}
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white/90 text-gray-900 font-bold hover:scale-105 transition-transform"
+            >
+              macOS (Intel)
             </a>
             <a
               href={DOWNLOAD_LINKS.linux}
@@ -281,7 +297,8 @@ export function LandingPage() {
           <span className="text-sm text-game-muted">© 2025 Rhythm AI</span>
           <div className="flex items-center gap-4 text-sm">
             <a href={DOWNLOAD_LINKS.windows} className="text-game-muted hover:text-white transition-colors">Windows</a>
-            <a href={DOWNLOAD_LINKS.mac} className="text-game-muted hover:text-white transition-colors">macOS</a>
+            <a href={DOWNLOAD_LINKS.macArm} className="text-game-muted hover:text-white transition-colors">macOS (Apple Silicon)</a>
+            <a href={DOWNLOAD_LINKS.macX64} className="text-game-muted hover:text-white transition-colors">macOS (Intel)</a>
             <a href={DOWNLOAD_LINKS.linux} className="text-game-muted hover:text-white transition-colors">Linux</a>
             <a href={DOWNLOAD_LINKS.releasesPage} className="text-game-muted hover:text-white transition-colors">GitHub</a>
           </div>

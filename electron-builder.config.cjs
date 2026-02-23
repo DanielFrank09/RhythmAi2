@@ -40,7 +40,7 @@ module.exports = {
       },
     ],
     icon: 'build-resources/icon.ico',
-    artifactName: '${productName}-Setup-${version}.${ext}',
+    artifactName: 'RhythmAI-Setup-${version}.${ext}',
   },
 
   nsis: {
@@ -66,13 +66,13 @@ module.exports = {
     ],
     icon: 'build-resources/icon.icns',
     category: 'public.app-category.games',
-    artifactName: '${productName}-${version}-${arch}.${ext}',
+    artifactName: 'RhythmAI-${version}-${arch}.${ext}',
     hardenedRuntime: true,
     gatekeeperAssess: false,
   },
 
   dmg: {
-    artifactName: '${productName}-${version}-${arch}.${ext}',
+    artifactName: 'RhythmAI-${version}-${arch}.${ext}',
   },
 
   // ── Linux ───────────────────────────────────────────────
@@ -85,7 +85,7 @@ module.exports = {
     ],
     icon: 'build-resources/icon.png',
     category: 'Game',
-    artifactName: '${productName}-${version}.${ext}',
+    artifactName: 'RhythmAI-${version}.${ext}',
   },
 
   // ── Auto-update (GitHub Releases) ──────────────────────
