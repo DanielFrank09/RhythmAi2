@@ -10,6 +10,7 @@
 
 import {
   doc,
+  getDoc,
   runTransaction,
   increment,
 } from 'firebase/firestore';
@@ -171,6 +172,43 @@ function computeRank(accuracy: number): string {
   if (accuracy >= 70) return 'C';
   if (accuracy >= 60) return 'D';
   return 'F';
+}
+
+// ── Cloud record types ───────────────────────────────────────────────
+
+export interface CloudDifficultyRecord {
+  bestScore: number;
+  bestAccuracy: number;
+  bestRank?: string;
+  bestCombo?: number;
+  totalPlays?: number;
+}
+
+export interface CloudSongRecord {
+  songName?: string;
+  byDifficulty?: Record<string, CloudDifficultyRecord>;
+}
+
+/**
+ * Fetch all song records from Firestore for the current user.
+ * Returns a map of songId → { songName, byDifficulty }.
+ * Returns empty object if offline / not logged in / no data.
+ */
+export async function fetchCloudRecords(): Promise<Record<string, CloudSongRecord>> {
+  const user = auth?.currentUser;
+  if (!user || !firebaseEnabled || !db) return {};
+
+  try {
+    const snap = await getDoc(doc(db, 'users', user.uid));
+    if (!snap.exists()) return {};
+    const data = snap.data();
+    const songRecords = data?.songRecords;
+    if (!songRecords || typeof songRecords !== 'object') return {};
+    return songRecords as Record<string, CloudSongRecord>;
+  } catch (err) {
+    console.warn('[scoreSync] fetchCloudRecords failed', err);
+    return {};
+  }
 }
 
 // ── Auto-sync on reconnect ───────────────────────────────────────────

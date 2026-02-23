@@ -17,7 +17,7 @@ import { AccountButton } from './Auth/AccountButton';
 import { PreviewBanner } from './Preview/PreviewBanner';
 import { UpdateNotification } from './UpdateNotification';
 import { LandingPage } from './Landing/LandingPage';
-import { submitScore, attachOnlineListener } from '../lib/scoreSync';
+import { submitScore, attachOnlineListener, syncOfflineScores, fetchCloudRecords } from '../lib/scoreSync';
 import { auth, firebaseEnabled } from '../firebase';
 import '../styles/global.css';
 import '../styles/components.css';
@@ -163,6 +163,75 @@ export function App() {
   useEffect(() => {
     attachOnlineListener();
   }, []);
+
+  // ── Cloud ↔ local record merge ──────────────────────────────────────
+  // Pulls the user's songRecords from Firestore and merges them with
+  // localStorage records so data follows the account across devices.
+  const mergeCloudRecords = useCallback(async () => {
+    try {
+      // Also flush any queued offline scores first
+      await syncOfflineScores();
+
+      const cloud = await fetchCloudRecords();
+      if (!cloud || Object.keys(cloud).length === 0) return;
+
+      setSongBestRecords((prev) => {
+        const merged = { ...prev };
+        for (const [songId, cloudEntry] of Object.entries(cloud)) {
+          if (!cloudEntry?.byDifficulty) continue;
+
+          const local = merged[songId];
+          const localByDiff = local?.byDifficulty ?? {};
+          const mergedByDiff = { ...localByDiff };
+
+          for (const [diff, cloudRec] of Object.entries(cloudEntry.byDifficulty)) {
+            if (!cloudRec) continue;
+            const localRec = localByDiff[diff as Difficulty];
+            if (!localRec) {
+              // Cloud has data for this difficulty but local doesn't
+              mergedByDiff[diff as Difficulty] = {
+                bestScore: cloudRec.bestScore ?? 0,
+                bestAccuracy: cloudRec.bestAccuracy ?? 0,
+                wins: 0,
+                losses: 0,
+              };
+            } else {
+              // Take the best of cloud vs local
+              mergedByDiff[diff as Difficulty] = {
+                bestScore: Math.max(localRec.bestScore, cloudRec.bestScore ?? 0),
+                bestAccuracy: Math.max(localRec.bestAccuracy, cloudRec.bestAccuracy ?? 0),
+                wins: localRec.wins ?? 0,
+                losses: localRec.losses ?? 0,
+              };
+            }
+          }
+
+          merged[songId] = {
+            songId,
+            songName: cloudEntry.songName ?? local?.songName ?? songId,
+            byDifficulty: mergedByDiff,
+          };
+        }
+        return merged;
+      });
+      console.log('[App] Cloud records merged successfully');
+    } catch (err) {
+      console.warn('[App] mergeCloudRecords failed', err);
+    }
+  }, []);
+
+  // Merge on mount when already authenticated (e.g. page refresh)
+  useEffect(() => {
+    if (isAuthenticated && firebaseEnabled && auth?.currentUser) {
+      mergeCloudRecords();
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Handler for LoginScreen — merge cloud records after login
+  const handleAuthenticated = useCallback(() => {
+    setIsAuthenticated(true);
+    mergeCloudRecords();
+  }, [mergeCloudRecords]);
 
   // In preview mode, show the landing page first
   const [appState, setAppState] = useState<AppState>('menu');
@@ -1481,7 +1550,7 @@ export function App() {
     <div className="app">
       {/* Auth gate — show login screen if not authenticated */}
       {!isAuthenticated && (
-        <LoginScreen onAuthenticated={() => setIsAuthenticated(true)} />
+        <LoginScreen onAuthenticated={handleAuthenticated} />
       )}
 
       {/* Preview banner for web preview builds */}
