@@ -15,7 +15,7 @@ const BASE = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/releases`;
 
 export const DOWNLOAD_LINKS = {
   /** Windows NSIS installer (.exe) — primary/default download */
-  windows: `${BASE}/download/${VERSION}/Rhythm.AI.Setup.${V}.exe`,
+  windows: `${BASE}/download/${VERSION}/Rhythm.AI-Setup-${V}.exe`,
   /** macOS universal .dmg */
   mac: `${BASE}/download/${VERSION}/Rhythm.AI-${V}.dmg`,
   /** Linux x64 .AppImage */
