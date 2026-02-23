@@ -1,16 +1,13 @@
 # ──────────────────────────────────────────────────────────────
-# Rhythm AI — Cross-platform Release builds (macOS + Linux)
+# Rhythm AI — Cross-platform Release builds
 #
-# Trigger:  push a version tag   →  git tag v1.1.0 && git push --tags
-# Windows:  still built locally  →  npm run electron:build (then drag .exe to the release)
+# Trigger:  push a version tag   →  git tag v1.0.1 && git push --tags
 #
-# What this workflow does:
-#   1. Checks out the repo
-#   2. Sets up Node 20 + npm ci
-#   3. Builds the Vite frontend
-#   4. Runs electron-builder with --publish always
-#      → electron-builder creates (or appends to) a GitHub Release
-#        matching the tag and uploads the platform artifacts.
+# Builds and uploads to GitHub Releases:
+#   - Windows x64 NSIS installer (.exe)
+#   - macOS Apple Silicon .dmg (arm64)
+#   - macOS Intel .dmg (x64)
+#   - Linux x64 AppImage
 #
 # Secrets: none required — GITHUB_TOKEN is auto-provided.
 # ──────────────────────────────────────────────────────────────
@@ -29,8 +26,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ── macOS (x64 + arm64 DMGs) ─────────────────────────────
-  release-mac:
+  # ── Windows x64 (.exe) ───────────────────────────────────
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build Vite / Electron frontend
+        run: npm run build:electron
+
+      - name: Package & publish Windows installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish always --config electron-builder.config.cjs
+
+  # ── macOS Apple Silicon (arm64 DMG) ──────────────────────
+  release-mac-arm:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,12 +60,36 @@ jobs:
 
       - run: npm ci
 
-      - name: Build & publish macOS artifacts
+      - name: Build Vite / Electron frontend
+        run: npm run build:electron
+
+      - name: Package & publish macOS arm64 DMG
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --mac --publish always
+        run: npx electron-builder --mac --arm64 --publish always --config electron-builder.config.cjs
 
-  # ── Linux (AppImage) ─────────────────────────────────────
+  # ── macOS Intel (x64 DMG) ────────────────────────────────
+  release-mac-x64:
+    runs-on: macos-13          # last Intel macOS runner
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build Vite / Electron frontend
+        run: npm run build:electron
+
+      - name: Package & publish macOS x64 DMG
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --mac --x64 --publish always --config electron-builder.config.cjs
+
+  # ── Linux x64 (AppImage) ─────────────────────────────────
   release-linux:
     runs-on: ubuntu-latest
     steps:
@@ -63,7 +105,10 @@ jobs:
 
       - run: npm ci
 
-      - name: Build & publish Linux artifacts
+      - name: Build Vite / Electron frontend
+        run: npm run build:electron
+
+      - name: Package & publish Linux AppImage
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --linux --publish always
+        run: npx electron-builder --linux --publish always --config electron-builder.config.cjs

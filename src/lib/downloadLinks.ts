@@ -8,7 +8,7 @@
 
 const GITHUB_USER = 'danielfrankin85-blip';
 const GITHUB_REPO = 'RhythmAi';
-const VERSION = 'v1.0.0';
+const VERSION = 'v1.0.1';
 const V = VERSION.replace('v', '');
 
 const BASE = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/releases`;
