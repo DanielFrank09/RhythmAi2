@@ -249,26 +249,10 @@ public partial class GameView : UserControl
     // ── Fullscreen Toggle (F11) ──────────────────────────────────────────
     private static void ToggleFullScreenWindow()
     {
-        var win = Application.Current.MainWindow;
-        if (win == null) return;
-
-        bool isFullscreen = win.WindowStyle == WindowStyle.None
-                            && win.WindowState == WindowState.Maximized;
-        if (!isFullscreen)
-        {
-            win.WindowState = WindowState.Normal;
-            win.WindowStyle = WindowStyle.None;
-            win.ResizeMode  = ResizeMode.NoResize;
-            win.WindowState = WindowState.Maximized;
-            App.Settings.Settings.FullScreen = true;
-        }
-        else
-        {
-            win.ResizeMode  = ResizeMode.CanResize;
-            win.WindowStyle = WindowStyle.SingleBorderWindow;
-            win.WindowState = WindowState.Normal;
-            App.Settings.Settings.FullScreen = false;
-        }
+        bool isFullscreen = App.Settings.Settings.FullScreen;
+        bool next = !isFullscreen;
+        SettingsView.ApplyFullScreen(next);
+        App.Settings.Settings.FullScreen = next;
         App.Settings.Save();
     }
 

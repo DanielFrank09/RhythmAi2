@@ -165,24 +165,35 @@ public partial class SettingsView : UserControl
         ApplyFullScreen(fullScreen);
     }
 
-    private static void ApplyFullScreen(bool fullScreen)
+    internal static void ApplyFullScreen(bool fullScreen)
     {
         var win = Application.Current.MainWindow;
         if (win == null) return;
         if (fullScreen)
         {
-            // WPF quirk: must reset to Normal before changing WindowStyle,
-            // otherwise the Maximized bounds are calculated with the old style.
-            win.WindowState  = WindowState.Normal;
-            win.WindowStyle  = WindowStyle.None;
-            win.ResizeMode   = ResizeMode.NoResize;
-            win.WindowState  = WindowState.Maximized;
+            // Manual size to full primary screen dimensions so the window
+            // covers the taskbar completely (WindowState.Maximized respects
+            // the work area and leaves the taskbar visible on some systems).
+            win.WindowState = WindowState.Normal;
+            win.WindowStyle = WindowStyle.None;
+            win.ResizeMode  = ResizeMode.NoResize;
+            win.Topmost     = true;
+            win.Left        = 0;
+            win.Top         = 0;
+            win.Width       = SystemParameters.PrimaryScreenWidth;
+            win.Height      = SystemParameters.PrimaryScreenHeight;
         }
         else
         {
-            win.ResizeMode   = ResizeMode.CanResize;
-            win.WindowStyle  = WindowStyle.SingleBorderWindow;
-            win.WindowState  = WindowState.Normal;
+            win.Topmost     = false;
+            win.WindowStyle = WindowStyle.SingleBorderWindow;
+            win.ResizeMode  = ResizeMode.CanResize;
+            win.WindowState = WindowState.Normal;
+            // Restore a reasonable windowed size, centred on screen
+            win.Width  = 1280;
+            win.Height = 800;
+            win.Left   = (SystemParameters.PrimaryScreenWidth  - win.Width)  / 2;
+            win.Top    = (SystemParameters.PrimaryScreenHeight - win.Height) / 2;
         }
     }
 

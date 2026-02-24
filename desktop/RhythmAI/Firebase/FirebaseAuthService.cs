@@ -214,11 +214,13 @@ public class FirebaseAuthService
     {
         var url = $"https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key={_apiKey}";
 
-        // Firebase's signInWithIdp validates that requestUri matches the redirect URI
-        // used in the OAuth flow. Must use the actual loopback URI, not "http://localhost".
+        // Use access_token (not id_token) in postBody so Firebase calls Google's
+        // userinfo endpoint instead of validating the JWT audience claim.
+        // This bypasses the "client ID not authorized for this project" error that
+        // occurs when the OAuth Desktop-app client is from a different GCP project.
         var requestBody = new JObject
         {
-            ["postBody"]            = $"id_token={Uri.EscapeDataString(googleIdToken)}&providerId=google.com",
+            ["postBody"]            = $"access_token={Uri.EscapeDataString(accessToken)}&providerId=google.com",
             ["requestUri"]          = redirectUri,
             ["returnIdpCredential"] = true,
             ["returnSecureToken"]   = true,

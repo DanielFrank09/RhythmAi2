@@ -43,14 +43,16 @@ public partial class App : Application
         var mainWindow = new MainWindow();
         mainWindow.Show();
 
-        // Apply saved fullscreen preference
+        // Apply saved fullscreen preference (manual size covers taskbar)
         if (Settings.Settings.FullScreen)
         {
-            // Must go Normal → set style → Maximized to get correct fullscreen bounds
-            mainWindow.WindowState = WindowState.Normal;
             mainWindow.WindowStyle = WindowStyle.None;
             mainWindow.ResizeMode  = ResizeMode.NoResize;
-            mainWindow.WindowState = WindowState.Maximized;
+            mainWindow.Topmost     = true;
+            mainWindow.Left        = 0;
+            mainWindow.Top         = 0;
+            mainWindow.Width       = SystemParameters.PrimaryScreenWidth;
+            mainWindow.Height      = SystemParameters.PrimaryScreenHeight;
         }
     }
 
