@@ -180,7 +180,8 @@ public class FirebaseAuthService
         string googleAccToken = tokenResponse["access_token"]?.ToString() ?? "";
 
         // Sign into Firebase with the Google credential
-        return await FirebaseSignInWithGoogleTokenAsync(googleIdToken, googleAccToken);
+        // Pass the actual redirectUri used so Firebase accepts the signInWithIdp call
+        return await FirebaseSignInWithGoogleTokenAsync(googleIdToken, googleAccToken, redirectUri);
     }
 
     private async Task<JObject> ExchangeGoogleCodeAsync(string code, string redirectUri, string verifier)
@@ -209,25 +210,18 @@ public class FirebaseAuthService
         return JObject.Parse(body);
     }
 
-    private async Task<UserProfile> FirebaseSignInWithGoogleTokenAsync(string googleIdToken, string accessToken)
+    private async Task<UserProfile> FirebaseSignInWithGoogleTokenAsync(string googleIdToken, string accessToken, string redirectUri = "http://localhost")
     {
         var url = $"https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key={_apiKey}";
-        var body = new
-        {
-            postBody          = $"id_token={Uri.EscapeDataString(googleIdToken)}&providerId=google.com",
-            requestUri        = "http://localhost",
-            returnIdpCredential = true,
-            returnSecureToken = true,
-        };
-        
-        // Add the OAuth client ID to the request so Firebase knows we are authorized
+
+        // Firebase's signInWithIdp validates that requestUri matches the redirect URI
+        // used in the OAuth flow. Must use the actual loopback URI, not "http://localhost".
         var requestBody = new JObject
         {
-            ["postBody"] = body.postBody,
-            ["requestUri"] = body.requestUri,
-            ["returnIdpCredential"] = body.returnIdpCredential,
-            ["returnSecureToken"] = body.returnSecureToken,
-            ["tenantId"] = null
+            ["postBody"]            = $"id_token={Uri.EscapeDataString(googleIdToken)}&providerId=google.com",
+            ["requestUri"]          = redirectUri,
+            ["returnIdpCredential"] = true,
+            ["returnSecureToken"]   = true,
         };
 
         var response = await PostJsonAsync(url, requestBody);

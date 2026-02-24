@@ -19,11 +19,15 @@ public class BeatmapGenerator
 
     private static readonly Dictionary<Difficulty, DifficultyProfile> Profiles = new()
     {
-        [Difficulty.Easy] = new(0.35, 0.6, 0.4, 1, 0.35, 3, 0.32, 0.55, 0.6),
-        [Difficulty.Medium] = new(0.58, 0.3, 0.2, 2, 0.68, 4, 0.14, 0.68, 0.4),
-        [Difficulty.Hard] = new(0.72, 0.22, 0.15, 2, 0.76, 4, 0.12, 0.72, 0.35),
-        [Difficulty.Extreme] = new(0.74, 0.20, 0.14, 2, 0.80, 4, 0.10, 0.82, 0.3),
-        [Difficulty.Deadly] = new(0.82, 0.16, 0.11, 3, 0.85, 4, 0.08, 0.90, 0.22),
+        //                         Sens   LaneGap  GlobGap  Chord  Density  Lanes  Floor  Hold   MinSust
+        [Difficulty.Easy]    = new(0.25,  0.60,    0.45,    1,     0.28,    3,     0.38,  0.35,  0.8),
+        [Difficulty.Medium]  = new(0.40,  0.40,    0.30,    1,     0.48,    4,     0.22,  0.45,  0.5),
+        // Hard: quarter-note feel — musical, breathing gaps, never overwhelming
+        // Density 0.28 keeps only strongest beats; StrengthFloor 0.36 cuts weak hits;
+        // larger lane/global gap = clear separation between notes.
+        [Difficulty.Hard]    = new(0.52,  0.48,    0.38,    1,     0.28,    4,     0.36,  0.50,  0.4),
+        [Difficulty.Extreme] = new(0.66,  0.20,    0.15,    2,     0.72,    4,     0.12,  0.65,  0.32),
+        [Difficulty.Deadly]  = new(0.78,  0.14,    0.10,    3,     0.88,    4,     0.08,  0.82,  0.25),
     };
 
     public BeatmapGenerator(int laneCount = 4)
@@ -84,11 +88,28 @@ public class BeatmapGenerator
             notes = ExpandChords(notes, beats, profile, activeLanes, laneOffset, rng);
         onProgress?.Invoke(70);
 
-        // 8. BPM-aware quantization
-        double bpmGrid = detection.Bpm > 0 ? (60.0 / detection.Bpm) / 4.0 : 0;
+        // 8. BPM-aware quantization + phase alignment
+        double beatLen = detection.Bpm > 0 ? 60.0 / detection.Bpm : 0;
+        double bpmGrid = beatLen / 4.0; // 16th-note grid
         if (bpmGrid > 0)
-            notes = Quantize(notes, bpmGrid);
+        {
+            double phase = EstimateBeatPhase(notes, beatLen);
+            notes = QuantizeToGrid(notes, bpmGrid, phase);
+        }
+        onProgress?.Invoke(75);
+
+        // 8b. Grid fill — add notes on strong beat-grid positions missing from detection
+        if (bpmGrid > 0 && detection.Bpm > 0)
+            notes = GridFill(notes, detection, monoSamples, sampleRate, profile,
+                             activeLanes, laneOffset, rng, difficulty);
         onProgress?.Invoke(80);
+
+        // 8c. Vocal/lyric note pass — adds notes where the mid-frequency band
+        //     (250-2000 Hz, vocal range) is clearly more prominent than the bass band.
+        //     This makes the beatmap follow lyrics/melody, not just drums.
+        notes = AddVocalNotes(notes, bandEnergies, sampleRate, profile, difficulty,
+                              activeLanes, laneOffset, rng);
+        onProgress?.Invoke(82);
 
         // 9. Enforce minimum lane gaps
         notes = EnforceMinLaneGap(notes, profile.MinLaneGap);
@@ -96,8 +117,16 @@ public class BeatmapGenerator
         // 10. Sort
         notes = notes.OrderBy(n => n.Time).ThenBy(n => n.Lane).ToList();
 
+        // 10b. Apply pattern shaping for Hard+ (stairs, rolls, alternating)
+        if (difficulty >= Difficulty.Hard)
+            notes = ApplyPatterns(notes, detection.Bpm, activeLanes, laneOffset, rng);
+
         // 11. Apply hold notes for sustained regions
         notes = ApplyHolds(notes, profile, rng);
+        onProgress?.Invoke(90);
+
+        // 12. Generate dynamic speed map (audio-reactive up to 1.35x)
+        var speedMap = GenerateSpeedMap(bandEnergies, sampleRate, detection.Bpm);
         onProgress?.Invoke(95);
 
         onProgress?.Invoke(100);
@@ -105,11 +134,87 @@ public class BeatmapGenerator
         return new GeneratedBeatmap
         {
             Notes = notes,
+            SpeedMap = speedMap,
             Bpm = detection.Bpm,
             Duration = detection.Duration,
             Difficulty = difficulty,
             LaneCount = _laneCount,
         };
+    }
+
+    // ── Dynamic Speed Map ────────────────────────────────────────────────────
+
+    private List<SpeedMapEntry> GenerateSpeedMap(float[][] bandEnergies, int sampleRate, double bpm)
+    {
+        var speedMap = new List<SpeedMapEntry>();
+        if (bandEnergies.Length == 0 || bandEnergies[0].Length == 0)
+        {
+            speedMap.Add(new SpeedMapEntry { Time = 0, Multiplier = 1.0 });
+            return speedMap;
+        }
+
+        int numFrames = bandEnergies[0].Length;
+        double frameDuration = 512.0 / sampleRate;
+        
+        // Calculate total energy per frame
+        var totalEnergy = new double[numFrames];
+        double maxEnergy = 0;
+        for (int f = 0; f < numFrames; f++)
+        {
+            double sum = 0;
+            for (int b = 0; b < bandEnergies.Length; b++)
+                sum += bandEnergies[b][f];
+            totalEnergy[f] = sum;
+            if (sum > maxEnergy) maxEnergy = sum;
+        }
+
+        // Smooth energy over a ~1 second window to avoid jitter
+        int windowSize = (int)(1.0 / frameDuration);
+        var smoothedEnergy = new double[numFrames];
+        for (int f = 0; f < numFrames; f++)
+        {
+            double sum = 0;
+            int count = 0;
+            for (int w = -windowSize / 2; w <= windowSize / 2; w++)
+            {
+                int idx = f + w;
+                if (idx >= 0 && idx < numFrames)
+                {
+                    sum += totalEnergy[idx];
+                    count++;
+                }
+            }
+            smoothedEnergy[f] = sum / count;
+        }
+
+        // Normalize and map to 1.0 - 1.35
+        // Add a small BPM factor (e.g., 150 BPM adds 0.05 to the base)
+        double bpmFactor = Math.Clamp((bpm - 100) / 200.0 * 0.1, 0, 0.1);
+        
+        double currentMult = 1.0;
+        speedMap.Add(new SpeedMapEntry { Time = 0, Multiplier = 1.0 });
+
+        for (int f = 0; f < numFrames; f += windowSize / 2) // Sample every ~0.5s
+        {
+            double time = f * frameDuration;
+            double normalized = maxEnergy > 0 ? smoothedEnergy[f] / maxEnergy : 0;
+            
+            // Map normalized energy (0 to 1) to a speed boost (0 to 0.35)
+            // We use a curve so it only speeds up during intense parts
+            double boost = Math.Pow(normalized, 1.5) * 0.35;
+            
+            double targetMult = 1.0 + boost + bpmFactor;
+            targetMult = Math.Clamp(targetMult, 1.0, 1.35);
+
+            // Only add entry if it changed significantly
+            if (Math.Abs(targetMult - currentMult) > 0.02)
+            {
+                speedMap.Add(new SpeedMapEntry { Time = time, Multiplier = Math.Round(targetMult, 2) });
+                currentMult = targetMult;
+            }
+        }
+
+        return speedMap;
     }
 
     // ── Lane assignment ─────────────────────────────────────────────────────
@@ -123,29 +228,96 @@ public class BeatmapGenerator
             bandEnergies[0].Length - 1);
         frameIndex = Math.Max(0, frameIndex);
 
-        // Score each active lane by band energy + recency penalty
+        // Find the most recently used lane
+        int lastLane = laneOffset;
+        double maxLastTime = -1;
+        for (int i = 0; i < activeLanes; i++)
+        {
+            int lane = laneOffset + i;
+            if (lastLaneTime[lane] > maxLastTime)
+            {
+                maxLastTime = lastLaneTime[lane];
+                lastLane = lane;
+            }
+        }
+
+        double timeSinceLast = beat.Time - maxLastTime;
+        bool isFastStream = timeSinceLast > 0 && timeSinceLast < 0.25;
+
+        // ── Normalise per-lane energy so no single band dominates ───────────
+        // Each lane's raw energy is normalised against the sum so all lanes
+        // start with equal footing. This prevents bass lanes (0-1) from always
+        // winning simply because low-frequency energy is higher.
+        double energySum = 0;
+        var rawEnergies = new double[activeLanes];
+        for (int i = 0; i < activeLanes; i++)
+        {
+            int lane = laneOffset + i;
+            double e = lane < bandEnergies.Length && frameIndex < bandEnergies[lane].Length
+                ? bandEnergies[lane][frameIndex]
+                : 0;
+            rawEnergies[i] = e;
+            energySum += e;
+        }
+        var normEnergies = new double[activeLanes];
+        for (int i = 0; i < activeLanes; i++)
+            normEnergies[i] = energySum > 0 ? rawEnergies[i] / energySum : 1.0 / activeLanes;
+
+        // ── lane-usage balance: track how often each lane has been used ──────
+        // Penalise over-used lanes to force even spread across all columns.
+        var usageCounts = new int[activeLanes];
+        for (int i = 0; i < activeLanes; i++)
+        {
+            int lane = laneOffset + i;
+            // Count lane as "recently" used (softer than global)
+            usageCounts[i] = lastLaneTime[lane] > 0 ? 1 : 0;
+            // Add extra weight if the lane was used very recently
+            if (lastLaneTime[lane] > 0 && beat.Time - lastLaneTime[lane] < 1.0)
+                usageCounts[i]++;
+        }
+        int maxUsage = usageCounts.Max();
+        int minUsage = usageCounts.Min();
+
+        // Score each active lane
         double bestScore = double.MinValue;
         int bestLane = laneOffset;
 
         for (int i = 0; i < activeLanes; i++)
         {
             int lane = laneOffset + i;
-            double energy = lane < bandEnergies.Length && frameIndex < bandEnergies[lane].Length
-                ? bandEnergies[lane][frameIndex]
-                : 0;
 
-            // Recency penalty: avoid clustering
-            double recencyPenalty = 0;
-            if (lastLaneTime[lane] > 0)
+            // Base score: normalised energy (0..1 range, equal-weighted across lanes)
+            double score = normEnergies[i] * 0.4;
+
+            // Balance bonus: heavily favour under-used lanes
+            if (maxUsage > minUsage)
             {
-                double timeSince = beat.Time - lastLaneTime[lane];
-                if (timeSince < 2.0)
-                    recencyPenalty = 0.3 * (1.0 - timeSince / 2.0);
+                double balanceFactor = (double)(maxUsage - usageCounts[i]) / (maxUsage - minUsage);
+                score += balanceFactor * 0.45; // dominant influence
             }
 
-            // Add some deterministic randomness for variety
-            double noise = rng.NextDouble() * 0.15;
-            double score = energy - recencyPenalty + noise;
+            // Pattern logic for "addictive" gameplay
+            if (isFastStream)
+            {
+                // Favour adjacent lanes for fast streams (stairs/rolls)
+                int dist = Math.Abs(lane - lastLane);
+                if (dist == 1) score += 0.3;
+                else if (dist == 0) score -= 0.8;
+                else score -= 0.2;
+            }
+            else
+            {
+                if (lane == lastLane) score -= 0.3;
+                if (lastLaneTime[lane] > 0)
+                {
+                    double timeSince = beat.Time - lastLaneTime[lane];
+                    if (timeSince < 0.8)
+                        score -= 0.25 * (1.0 - timeSince / 0.8);
+                }
+            }
+
+            // Deterministic noise for variety
+            score += rng.NextDouble() * 0.12;
 
             if (score > bestScore) { bestScore = score; bestLane = lane; }
         }
@@ -167,7 +339,7 @@ public class BeatmapGenerator
             if (!beatMap.TryGetValue(note.Time, out double strength)) continue;
 
             // Only strong beats get chords
-            if (strength < 0.6 || rng.NextDouble() > 0.3) continue;
+            if (strength < 0.5 || rng.NextDouble() > 0.4) continue;
 
             // Add one extra note in a different lane
             int extraLane;
@@ -190,6 +362,319 @@ public class BeatmapGenerator
     {
         foreach (var note in notes)
             note.Time = Math.Round(note.Time / gridSize) * gridSize;
+        return notes;
+    }
+
+    // ── Phase alignment ────────────────────────────────────────────────────
+    // Find the beat-grid phase offset that best aligns notes to the quarter-note grid.
+    private static double EstimateBeatPhase(List<BeatmapNote> notes, double beatLen)
+    {
+        if (notes.Count == 0 || beatLen <= 0) return 0;
+        // Try phase offsets in small increments and pick the one that minimises total error
+        double bestPhase = 0, bestError = double.MaxValue;
+        int steps = 64;
+        for (int s = 0; s < steps; s++)
+        {
+            double phase = s * beatLen / steps;
+            double err = 0;
+            foreach (var n in notes)
+            {
+                double t = n.Time - phase;
+                double gridPos = Math.Round(t / (beatLen / 4.0)) * (beatLen / 4.0) + phase;
+                err += Math.Abs(n.Time - gridPos);
+            }
+            if (err < bestError) { bestError = err; bestPhase = phase; }
+        }
+        return bestPhase;
+    }
+
+    private static List<BeatmapNote> QuantizeToGrid(List<BeatmapNote> notes, double grid, double phase)
+    {
+        foreach (var n in notes)
+        {
+            double shifted = n.Time - phase;
+            n.Time = Math.Round(shifted / grid) * grid + phase;
+            n.Time = Math.Max(0, n.Time);
+        }
+        return notes;
+    }
+
+    // ── BPM Grid Fill ────────────────────────────────────────────────────
+    // Ensures every musically important beat-grid position has a note when energy
+    // is above threshold.  Significantly improves sync-to-song feel.
+    private List<BeatmapNote> GridFill(List<BeatmapNote> notes, BeatDetectionResult detection,
+        float[] monoSamples, int sampleRate, DifficultyProfile profile,
+        int activeLanes, int laneOffset, SeededRng rng, Difficulty difficulty)
+    {
+        double beatLen  = 60.0 / detection.Bpm;
+        double grid8th  = beatLen / 2.0;  // 8th notes — beats that MUST feel right
+        double grid16th = beatLen / 4.0;  // 16th notes for Extreme+
+        // Hard uses 8th-note grid (same as Medium) so it feels musical, not spammy.
+        // Only Extreme and Deadly get the denser 16th-note fill.
+        double fillGrid = difficulty >= Difficulty.Extreme ? grid16th : grid8th;
+
+        double duration = detection.Duration;
+        double phase    = EstimateBeatPhase(notes, beatLen);
+
+        // Pre-index existing notes by time bucket
+        double bucket = fillGrid * 0.45; // within 45% of a grid slot = "covered"
+        var covered = new HashSet<long>();
+        foreach (var n in notes)
+            covered.Add((long)Math.Round(n.Time / fillGrid));
+
+        // Compute RMS energy per small window for threshold
+        int hopSize = 256;
+        int numFrames = Math.Max(1, monoSamples.Length / hopSize);
+        var rmsEnergy = new double[numFrames];
+        for (int f = 0; f < numFrames; f++)
+        {
+            double sum = 0;
+            int start = f * hopSize;
+            int end = Math.Min(start + hopSize, monoSamples.Length);
+            for (int i = start; i < end; i++) sum += monoSamples[i] * monoSamples[i];
+            rmsEnergy[f] = Math.Sqrt(sum / (end - start));
+        }
+        // Global mean for threshold
+        // Hard uses a HIGH threshold (0.85) so grid-fill only adds notes on very strong beats.
+        // Extreme/Deadly drop back to 0.50 for dense 16th-note fills.
+        double meanRms = rmsEnergy.Average();
+        double threshold = difficulty == Difficulty.Hard  ? meanRms * 0.85
+                         : difficulty >= Difficulty.Extreme ? meanRms * 0.50
+                         : meanRms * 0.70;
+
+        var newNotes = new List<BeatmapNote>();
+        // Walk every grid slot
+        double t = phase;
+        if (t > fillGrid) t -= Math.Floor(t / fillGrid) * fillGrid;
+        while (t > 0.05) t -= fillGrid; // rewind to near start
+
+        while (t < duration - fillGrid)
+        {
+            long slot = (long)Math.Round(t / fillGrid);
+            if (!covered.Contains(slot))
+            {
+                // Check local energy
+                int frame = (int)(t * sampleRate / hopSize);
+                frame = Math.Clamp(frame, 0, numFrames - 1);
+                double energy = rmsEnergy[frame];
+
+                // Quarter-note slots always get notes if energy > low threshold
+                bool isQuarter = Math.Abs(((t - phase) % beatLen + beatLen) % beatLen) < fillGrid * 0.5;
+                bool isOnBeat  = isQuarter ||
+                    Math.Abs(((t - phase) % (beatLen / 2.0) + beatLen) % (beatLen / 2.0)) < fillGrid * 0.5;
+
+                // For Hard, set a very high bar — only the strongest on-beat positions.
+                // The high base threshold (0.85) combined with this multiplier (1.6) means
+                // grid-fill notes only appear at ~1.36x the mean RMS, cutting spam dramatically.
+                double energyMult = difficulty == Difficulty.Hard ? 1.6 : (isOnBeat ? 0.6 : 1.0);
+                double energyThresh = threshold * energyMult;
+                if (energy >= energyThresh)
+                {
+                    int lane = laneOffset + rng.Next(activeLanes);
+                    newNotes.Add(new BeatmapNote { Time = Math.Max(0, t), Lane = lane });
+                    covered.Add(slot);
+                }
+            }
+            t += fillGrid;
+        }
+
+        notes.AddRange(newNotes);
+        return notes;
+    }
+
+    // ── Pattern shaping ───────────────────────────────────────────────────
+    // Reshapes sequences of notes into musically satisfying patterns with
+    // deliberate breathing gaps so the player can read and react.
+    private static List<BeatmapNote> ApplyPatterns(List<BeatmapNote> notes, double bpm,
+        int activeLanes, int laneOffset, SeededRng rng)
+    {
+        if (notes.Count < 4 || bpm <= 0) return notes;
+
+        double beatLen   = 60.0 / bpm;
+        double streamGap = beatLen / 3.0; // anything tighter than ~1/3 beat = a stream
+        // Max run before a forced rest: 8 notes then a break
+        const int MaxRunBeforeRest = 8;
+
+        // Sort first
+        notes = notes.OrderBy(n => n.Time).ToList();
+
+        int i = 0;
+        while (i < notes.Count)
+        {
+            // Find the end of a stream (consecutive notes with gap < streamGap)
+            int streamStart = i;
+            int streamEnd   = i;
+            while (streamEnd + 1 < notes.Count &&
+                   notes[streamEnd + 1].Time - notes[streamEnd].Time <= streamGap)
+                streamEnd++;
+
+            int len = streamEnd - streamStart + 1;
+            if (len >= 4)
+            {
+                // Cap long runs to MaxRunBeforeRest so the player gets a natural break
+                int runEnd = Math.Min(streamEnd, streamStart + MaxRunBeforeRest - 1);
+
+                int patChoice = rng.Next(6);
+                ApplyStreamPattern(notes, streamStart, runEnd, activeLanes, laneOffset, patChoice);
+
+                // If there were more notes after the cap, leave a gap by skipping them
+                // (they'll be picked up as their own stream in the next iteration)
+                i = runEnd + 1;
+            }
+            else
+            {
+                i = streamEnd + 1;
+            }
+        }
+
+        return notes;
+    }
+
+    private static void ApplyStreamPattern(List<BeatmapNote> notes, int start, int end,
+        int activeLanes, int laneOffset, int pattern)
+    {
+        int len = end - start + 1;
+        switch (pattern)
+        {
+            case 0: // Staircase up → down (0 1 2 3 2 1 0 1 2 …)
+            {
+                int dir = 1; int lane = laneOffset;
+                for (int i = start; i <= end; i++)
+                {
+                    notes[i].Lane = lane;
+                    lane += dir;
+                    if (lane >= laneOffset + activeLanes) { lane = laneOffset + activeLanes - 2; dir = -1; }
+                    if (lane <  laneOffset)               { lane = laneOffset + 1;               dir =  1; }
+                }
+                break;
+            }
+            case 1: // Roll: alternating pairs (0 1 0 1…) or (2 3 2 3…)
+            {
+                int baseL = laneOffset + (activeLanes > 2 ? rng2(activeLanes - 1) : 0);
+                baseL = Math.Clamp(baseL, laneOffset, laneOffset + activeLanes - 2);
+                for (int i = start; i <= end; i++)
+                    notes[i].Lane = baseL + (i - start) % 2;
+                break;
+            }
+            case 2: // Jump stream: alternating wide (0 3 0 3…)
+            {
+                int lo = laneOffset, hi = laneOffset + activeLanes - 1;
+                for (int i = start; i <= end; i++)
+                    notes[i].Lane = ((i - start) % 2 == 0) ? lo : hi;
+                break;
+            }
+            case 3: // Gallop: (0 0 1) repeat — quick double then adjacent
+            {
+                for (int i = start; i <= end; i++)
+                {
+                    int pos = (i - start) % 3;
+                    int anchor = laneOffset + ((i - start) / 3) % activeLanes;
+                    int adj    = laneOffset + (((i - start) / 3) + 1) % activeLanes;
+                    notes[i].Lane = pos < 2 ? anchor : adj;
+                }
+                break;
+            }
+            case 4: // Trill: rapid two-lane alternation (any adjacent pair)
+            {
+                int tLane = laneOffset + rng2(Math.Max(1, activeLanes - 1));
+                tLane = Math.Clamp(tLane, laneOffset, laneOffset + activeLanes - 2);
+                for (int i = start; i <= end; i++)
+                    notes[i].Lane = tLane + (i - start) % 2;
+                break;
+            }
+            default: // Cascade: 0 1 2 3 0 1 2 3
+            {
+                for (int i = start; i <= end; i++)
+                    notes[i].Lane = laneOffset + (i - start) % activeLanes;
+                break;
+            }
+        }
+    }
+
+    // rng2 helper (static, uses a global cheap rng to avoid needing the SeededRng instance)
+    private static int _rng2State = 42;
+    private static int rng2(int max)
+    {
+        if (max <= 0) return 0;
+        _rng2State = _rng2State * 1664525 + 1013904223;
+        return Math.Abs(_rng2State) % max;
+    }
+
+    // ── Vocal / Lyric Note Detection ─────────────────────────────────────────
+    // Adds notes at times where the vocal frequency band (250-2000 Hz, band 1)
+    // is clearly more prominent than the bass band (0-250 Hz, band 0).
+    // This makes the beatmap track melody/lyrics rather than only drums.
+    private List<BeatmapNote> AddVocalNotes(List<BeatmapNote> notes, float[][] bandEnergies,
+        int sampleRate, DifficultyProfile profile, Difficulty difficulty,
+        int activeLanes, int laneOffset, SeededRng rng)
+    {
+        if (bandEnergies.Length < 2) return notes;
+
+        var vocalBand = bandEnergies[Math.Min(1, bandEnergies.Length - 1)]; // 250-2000 Hz
+        var bassBand  = bandEnergies[0];                                    // 0-250 Hz
+        int numFrames = vocalBand.Length;
+        if (numFrames < 8) return notes;
+
+        const double frameHop = 512.0;
+        double frameDur = frameHop / sampleRate;
+
+        // Compute vocal-prominence ratio: how dominant is mid-freq vs bass per frame
+        double eps = 1e-9;
+        var vocalRatio = new double[numFrames];
+        double sumRatio = 0;
+        for (int f = 0; f < numFrames; f++)
+        {
+            vocalRatio[f] = vocalBand[f] / (bassBand[f] + (float)eps);
+            sumRatio += vocalRatio[f];
+        }
+        double meanRatio = sumRatio / numFrames;
+
+        // Smooth ratio over ~0.08 s to remove transient spikes
+        int smoothW = Math.Max(1, (int)(0.08 / frameDur));
+        var smoothed = new double[numFrames];
+        for (int f = 0; f < numFrames; f++)
+        {
+            double s = 0; int cnt = 0;
+            for (int w = -smoothW; w <= smoothW; w++)
+            {
+                int idx = f + w;
+                if (idx >= 0 && idx < numFrames) { s += vocalRatio[idx]; cnt++; }
+            }
+            smoothed[f] = s / cnt;
+        }
+
+        // Minimum gap between vocal-derived notes (wider on easier difficulties)
+        double minGap = difficulty <= Difficulty.Hard ? 0.42 : 0.26;
+
+        // Index existing note slots so we never double-up
+        var covered = new HashSet<long>();
+        foreach (var n in notes)
+            covered.Add((long)Math.Round(n.Time / minGap));
+
+        var newNotes = new List<BeatmapNote>();
+
+        for (int f = 2; f < numFrames - 2; f++)
+        {
+            // Must be a clear local peak in smoothed vocal ratio
+            if (smoothed[f] < smoothed[f - 1] || smoothed[f] < smoothed[f + 1]) continue;
+
+            // Vocal must be significantly more prominent than its own average
+            // (2.4x mean = only the clearest lyric moments)
+            if (smoothed[f] < meanRatio * 2.4) continue;
+
+            double t = f * frameDur;
+            long slot = (long)Math.Round(t / minGap);
+            if (covered.Contains(slot)) continue;
+
+            // Assign to the inner (vocal) lanes: lanes 1 or 2 of the active range
+            int innerIdx = activeLanes > 2 ? 1 + rng.Next(Math.Min(2, activeLanes - 1)) : rng.Next(activeLanes);
+            int lane = Math.Clamp(laneOffset + innerIdx, laneOffset, laneOffset + activeLanes - 1);
+
+            newNotes.Add(new BeatmapNote { Time = Math.Max(0, t), Lane = lane });
+            covered.Add(slot);
+        }
+
+        notes.AddRange(newNotes);
         return notes;
     }
 

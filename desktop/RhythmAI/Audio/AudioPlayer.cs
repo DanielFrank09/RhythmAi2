@@ -9,6 +9,56 @@ namespace RhythmAI.Audio;
 /// </summary>
 public class AudioPlayer : IDisposable
 {
+    // ── Inner: Nearest-neighbour speed shifter (same WaveFormat, pitch-shifts with speed) ──────
+    private sealed class SpeedShifterSampleProvider : ISampleProvider
+    {
+        private readonly ISampleProvider _source;
+        private readonly float _speed;
+        private float _frac = 0f; // carry fractional source position between calls
+
+        public WaveFormat WaveFormat { get; }
+
+        public SpeedShifterSampleProvider(ISampleProvider source, float speed)
+        {
+            _source = source;
+            _speed  = speed;
+            WaveFormat = source.WaveFormat;
+        }
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            if (Math.Abs(_speed - 1f) < 0.001f)
+                return _source.Read(buffer, offset, count);
+
+            int ch = WaveFormat.Channels;
+            int outFrames = count / ch;
+            if (outFrames == 0) return 0;
+
+            // Source frames needed to fill outFrames output frames
+            int srcFramesNeeded = (int)(_frac + (outFrames - 1) * _speed) + 2;
+            var src = new float[srcFramesNeeded * ch];
+            int got      = _source.Read(src, 0, src.Length);
+            int gotFrames = got / ch;
+            if (gotFrames == 0) return 0;
+
+            int   written = 0;
+            float pos     = _frac;
+            while (written < outFrames)
+            {
+                int si = (int)pos;
+                if (si >= gotFrames) break;
+                for (int c = 0; c < ch; c++)
+                    buffer[offset + written * ch + c] = src[si * ch + c];
+                written++;
+                pos += _speed;
+            }
+
+            // Carry fractional remainder into next call
+            _frac = pos - MathF.Floor(pos / _speed + 0.5f) * _speed;
+            if (_frac < 0) _frac = 0;
+            return written * ch;
+        }
+    }
     private WaveOutEvent? _waveOut;
     private AudioFileReader? _reader;
     private VolumeSampleProvider? _volumeProvider;
@@ -17,37 +67,52 @@ public class AudioPlayer : IDisposable
     private bool _isPaused;
     private double _pausedPosition;
 
+    // Speed multiplier (1.0 = normal, 2.0 = double speed + pitch up, etc.)
+    private double _speedMultiplier = 1.0;
+
     // High-res timing
     private readonly System.Diagnostics.Stopwatch _stopwatch = new();
     private double _playStartPosition; // seconds into song when play() was called
 
+    // NAudio WaveOutEvent buffers ~80ms ahead — subtract this so CurrentTime
+    // tracks actual audio output rather than the buffer-fill time.
+    private const double AudioLatencySeconds = 0.080;
+
     public bool IsPlaying => _isPlaying;
     public bool IsPaused => _isPaused;
-    public double Duration => _reader?.TotalTime.TotalSeconds ?? 0;
+    /// <summary>Duration of the song in game-time seconds (original length / speed multiplier).</summary>
+    public double Duration => (_reader?.TotalTime.TotalSeconds ?? 0) / Math.Max(0.001, _speedMultiplier);
     public float Volume
     {
         get => _volumeProvider?.Volume ?? 1f;
         set { if (_volumeProvider != null) _volumeProvider.Volume = Math.Clamp(value, 0f, 1f); }
     }
 
-    /// <summary>Precise current playback position in seconds.</summary>
+    /// <summary>Precise current playback position in game-time seconds (audio-time × speed multiplier).</summary>
     public double CurrentTime
     {
         get
         {
             if (!_isPlaying) return _pausedPosition;
-            return _playStartPosition + _stopwatch.Elapsed.TotalSeconds;
+            double elapsed = _stopwatch.Elapsed.TotalSeconds - AudioLatencySeconds;
+            return _playStartPosition + Math.Max(0, elapsed * _speedMultiplier);
         }
     }
 
-    /// <summary>Load an audio file for playback.</summary>
-    public void Load(string filePath)
+    /// <summary>Load an audio file for playback at an optional speed multiplier (1.0 = normal).</summary>
+    public void Load(string filePath, double speed = 1.0)
     {
         Dispose();
+        _speedMultiplier = speed < 0.05 ? 1.0 : speed;
         _reader = new AudioFileReader(filePath);
         _volumeProvider = new VolumeSampleProvider(_reader) { Volume = 0.7f };
         _waveOut = new WaveOutEvent { DesiredLatency = 80 };
-        _waveOut.Init(_volumeProvider);
+
+        ISampleProvider provider = Math.Abs(_speedMultiplier - 1.0) > 0.01
+            ? new SpeedShifterSampleProvider(_volumeProvider, (float)_speedMultiplier)
+            : (ISampleProvider)_volumeProvider;
+
+        _waveOut.Init(provider);
         _waveOut.PlaybackStopped += OnPlaybackStopped;
         _pausedPosition = 0;
         _isPlaying = false;

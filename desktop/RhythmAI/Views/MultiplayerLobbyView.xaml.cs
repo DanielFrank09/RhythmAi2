@@ -55,7 +55,7 @@ public partial class MultiplayerLobbyView : UserControl
         Dispatcher.Invoke(() =>
         {
             StatusText.Text = $"Player {playerId} joined! Select a song to start.";
-            App.Navigation.NavigateTo(new SongSelectView());
+            App.Navigation.NavigateTo(new MenuView());
         });
     }
 

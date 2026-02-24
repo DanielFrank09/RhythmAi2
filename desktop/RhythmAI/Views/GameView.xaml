@@ -10,5 +10,78 @@
              Unloaded="OnUnloaded">
     <Grid>
         <skia:SKElement x:Name="GameCanvas" PaintSurface="GameCanvas_PaintSurface"/>
+
+        <!-- ══ Pause Overlay ═══════════════════════════════════════════ -->
+        <Grid x:Name="PauseOverlay" Visibility="Collapsed"
+              Background="#99000000">
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="#E50A0F18" BorderBrush="#30FFFFFF" BorderThickness="1"
+                    CornerRadius="16" Padding="48,40" MinWidth="320">
+                <StackPanel>
+                    <TextBlock Text="PAUSED"
+                               FontSize="38" FontWeight="Bold"
+                               Foreground="#F8FAFC"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,8"/>
+                    <TextBlock Text="ESC · resume"
+                               FontSize="12" Foreground="#55FFFFFF"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,32"/>
+                    <Button x:Name="ResumeBtn" Content="▶  RESUME"
+                            Style="{StaticResource PrimaryButton}"
+                            Margin="0,0,0,12" Click="OnResume"/>
+                    <Button x:Name="RestartBtn" Content="↺  RESTART"
+                            Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,0,12" Click="OnRestart"/>
+                    <Button x:Name="MenuBtn" Content="⌂  RETURN TO MENU"
+                            Style="{StaticResource MenuSubtleButton}"
+                            Click="OnReturnToMenu"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ══ Volume Controls (bottom-right corner) ═════════════════════ -->
+        <Border x:Name="VolumePanel"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                Margin="0,0,24,24"
+                MinWidth="280" MaxWidth="380"
+                Background="#C70A0A0F"
+                BorderBrush="#24FFFFFF" BorderThickness="1"
+                CornerRadius="8" Padding="16,8">
+            <StackPanel>
+                <Grid Margin="0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="80"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="40"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Music" FontSize="11" Foreground="#AAFFFFFF"
+                               VerticalAlignment="Center"/>
+                    <Slider Grid.Column="1" x:Name="MusicVolumeSlider"
+                            Minimum="0" Maximum="1" Value="0.7"
+                            VerticalAlignment="Center"
+                            ValueChanged="MusicVolume_Changed"/>
+                    <TextBlock Grid.Column="2" x:Name="MusicVolLabel" Text="70%"
+                               FontSize="11" Foreground="#88FFFFFF"
+                               VerticalAlignment="Center" TextAlignment="Right"/>
+                </Grid>
+                <Grid Margin="0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="80"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="40"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="SFX" FontSize="11" Foreground="#AAFFFFFF"
+                               VerticalAlignment="Center"/>
+                    <Slider Grid.Column="1" x:Name="SfxVolumeSlider"
+                            Minimum="0" Maximum="1" Value="0.8"
+                            VerticalAlignment="Center"
+                            ValueChanged="SfxVolume_Changed"/>
+                    <TextBlock Grid.Column="2" x:Name="SfxVolLabel" Text="80%"
+                               FontSize="11" Foreground="#88FFFFFF"
+                               VerticalAlignment="Center" TextAlignment="Right"/>
+                </Grid>
+            </StackPanel>
+        </Border>
     </Grid>
 </UserControl>

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using RhythmAI.Models;
 
 namespace RhythmAI.Views;
@@ -40,7 +41,6 @@ public partial class ShopView : UserControl
         {
             bool owned = App.Cosmetics.OwnedItems.Contains(item.Id) || item.Price == 0;
             bool active = IsActiveItem(item);
-
             var card = CreateItemCard(item, owned, active);
             ItemsPanel.Children.Add(card);
         }
@@ -60,81 +60,175 @@ public partial class ShopView : UserControl
 
     private Border CreateItemCard(ShopItem item, bool owned, bool active)
     {
-        var border = new Border
+        // ── Outer card ───────────────────────────────────────────────────
+        var card = new Border
         {
-            Width = 180,
+            Width = 270,
             Margin = new Thickness(8),
-            Padding = new Thickness(16),
             CornerRadius = new CornerRadius(8),
-            Background = active
-                ? new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)) { Opacity = 0.15 }
-                : (Brush)FindResource("PanelBrush"),
+            ClipToBounds = true,
+            Background = new SolidColorBrush(Color.FromArgb(128, 0x1E, 0x29, 0x3B)),
             BorderBrush = active
-                ? (Brush)FindResource("AccentBrush")
-                : (Brush)FindResource("BorderBrush"),
-            BorderThickness = new Thickness(active ? 2 : 1),
+                ? new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6))
+                : new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)),
+            BorderThickness = new Thickness(1),
         };
 
-        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        if (active)
+        {
+            card.Effect = new DropShadowEffect
+            {
+                ShadowDepth = 0,
+                BlurRadius = 16,
+                Color = Color.FromRgb(0x3B, 0x82, 0xF6),
+                Opacity = 0.1,
+            };
+        }
 
-        // Item name
-        stack.Children.Add(new TextBlock
+        var stack = new StackPanel();
+
+        // ── Preview area ─────────────────────────────────────────────────
+        var previewBg = new Border
+        {
+            Height = 96,
+            Background = new SolidColorBrush(Color.FromRgb(0x02, 0x06, 0x17)),
+            Padding = new Thickness(8),
+        };
+
+        string icon = item.Category switch
+        {
+            ShopCategory.Background   => "🎨",
+            ShopCategory.HitText      => "✨",
+            ShopCategory.NoteTrail    => "🌟",
+            ShopCategory.HitZonePulse => "💫",
+            _                         => "🎮",
+        };
+        previewBg.Child = new TextBlock
+        {
+            Text = icon,
+            FontSize = 36,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Brushes.White,
+        };
+        stack.Children.Add(previewBg);
+
+        // ── Card body ────────────────────────────────────────────────────
+        var body = new StackPanel { Margin = new Thickness(16) };
+
+        // Name + price row
+        var nameRow = new Grid();
+        nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var nameTb = new TextBlock
         {
             Text = item.Name,
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("TextBrush"),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 8),
-        });
+            Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9)),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(nameTb, 0);
+        nameRow.Children.Add(nameTb);
 
-        // Price / Status
+        // Price
+        if (item.Price == 0)
+        {
+            var freeText = new TextBlock
+            {
+                Text = "FREE",
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80)),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(freeText, 1);
+            nameRow.Children.Add(freeText);
+        }
+        else if (!owned)
+        {
+            var pricePanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            pricePanel.Children.Add(new TextBlock
+            {
+                Text = "⦿ ",
+                FontSize = 14,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xFA, 0xCC, 0x15)),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            pricePanel.Children.Add(new TextBlock
+            {
+                Text = item.Price.ToString(),
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xFA, 0xCC, 0x15)),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            Grid.SetColumn(pricePanel, 1);
+            nameRow.Children.Add(pricePanel);
+        }
+
+        body.Children.Add(nameRow);
+
+        // ── Action button ────────────────────────────────────────────────
+        Button actionBtn;
+
         if (active)
         {
-            stack.Children.Add(new TextBlock
+            // Equipped state
+            actionBtn = new Button
             {
-                Text = "EQUIPPED",
-                FontSize = 12,
-                FontWeight = FontWeights.Bold,
-                Foreground = (Brush)FindResource("AccentBrush"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-            });
+                Content = "✓ Equipped",
+                Style = (Style)FindResource("ShopEquippedButton"),
+                Margin = new Thickness(0, 12, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
         }
         else if (owned || item.Price == 0)
         {
-            var equipBtn = new Button
+            // Owned → equip
+            actionBtn = new Button
             {
                 Content = "Equip",
-                Padding = new Thickness(12, 4, 12, 4),
-                FontSize = 12,
                 Tag = item,
+                Style = (Style)FindResource("ShopEquipButton"),
+                Margin = new Thickness(0, 12, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
             };
-            equipBtn.Click += Equip_Click;
-            stack.Children.Add(equipBtn);
+            actionBtn.Click += Equip_Click;
+        }
+        else if (App.Cosmetics.Coins >= item.Price)
+        {
+            // Can afford → buy
+            actionBtn = new Button
+            {
+                Content = $"Buy for {item.Price}",
+                Tag = item,
+                Style = (Style)FindResource("ShopBuyButton"),
+                Margin = new Thickness(0, 12, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            actionBtn.Click += Buy_Click;
         }
         else
         {
-            var pricePanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            pricePanel.Children.Add(new TextBlock { Text = "⦿ ", Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD7, 0x00)), FontSize = 13 });
-            pricePanel.Children.Add(new TextBlock { Text = item.Price.ToString(), Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD7, 0x00)), FontSize = 13 });
-            stack.Children.Add(pricePanel);
-
-            var buyBtn = new Button
+            // Cannot afford → locked
+            actionBtn = new Button
             {
-                Content = "Buy",
-                Padding = new Thickness(12, 4, 12, 4),
-                FontSize = 12,
-                Margin = new Thickness(0, 6, 0, 0),
-                Tag = item,
-                IsEnabled = App.Cosmetics.Coins >= item.Price,
+                Content = "🔒 Locked",
+                Style = (Style)FindResource("ShopLockedButton"),
+                Margin = new Thickness(0, 12, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
             };
-            buyBtn.Click += Buy_Click;
-            stack.Children.Add(buyBtn);
         }
 
-        border.Child = stack;
-        return border;
+        body.Children.Add(actionBtn);
+        stack.Children.Add(body);
+        card.Child = stack;
+        return card;
     }
+
+    // ── Buy / Equip Logic ────────────────────────────────────────────────
 
     private void Buy_Click(object sender, RoutedEventArgs e)
     {
@@ -145,7 +239,6 @@ public partial class ShopView : UserControl
         App.Cosmetics.OwnedItems.Add(item.Id);
         App.SaveCosmetics();
 
-        // Auto-equip after buying
         EquipItem(item);
         RefreshShop();
     }

@@ -9,34 +9,58 @@ namespace RhythmAI.Views;
 public partial class LoginView : UserControl
 {
     private bool _isSignUp;
-    private static readonly SolidColorBrush FocusBrush   = new(Color.FromRgb(0x7C, 0x3A, 0xED));
-    private static readonly SolidColorBrush DefaultBrush = new(Color.FromRgb(0x32, 0x32, 0x48));
 
     public LoginView()
     {
         InitializeComponent();
-
-        // Highlight wrapping borders on focus
-        void Focus(Border b)   => b.BorderBrush = FocusBrush;
-        void Unfocus(Border b) => b.BorderBrush = DefaultBrush;
-
-        TxtEmail.GotFocus    += (_, _) => Focus(EmailBorder);
-        TxtEmail.LostFocus   += (_, _) => Unfocus(EmailBorder);
-        TxtPassword.GotFocus += (_, _) => Focus(PasswordBorder);
-        TxtPassword.LostFocus+= (_, _) => Unfocus(PasswordBorder);
-        TxtDisplayName.GotFocus  += (_, _) => Focus(DisplayNameBorder);
-        TxtDisplayName.LostFocus += (_, _) => Unfocus(DisplayNameBorder);
     }
 
-    private void AuthTab_Changed(object sender, RoutedEventArgs e)
+    // ── Tab Toggle ───────────────────────────────────────────────────────
+
+    private void TabSignIn_Click(object sender, RoutedEventArgs e) => SetMode(false);
+    private void TabSignUp_Click(object sender, RoutedEventArgs e) => SetMode(true);
+
+    private void ToggleLink_Click(object sender, MouseButtonEventArgs e)
+        => SetMode(!_isSignUp);
+
+    private void SetMode(bool signUp)
     {
-        // Guard: elements may not yet be created during InitializeComponent
-        if (DisplayNamePanel == null || BtnSubmit == null || ForgotLink == null) return;
-        _isSignUp = TabSignUp.IsChecked == true;
-        DisplayNamePanel.Visibility = _isSignUp ? Visibility.Visible : Visibility.Collapsed;
-        BtnSubmit.Content = _isSignUp ? "Create Account" : "Sign In";
-        ForgotLink.Visibility = _isSignUp ? Visibility.Collapsed : Visibility.Visible;
+        _isSignUp = signUp;
+        DisplayNamePanel.Visibility = signUp ? Visibility.Visible : Visibility.Collapsed;
+        BtnSubmit.Content = signUp ? "Create Account" : "Sign In";
+        ForgotLink.Visibility = signUp ? Visibility.Collapsed : Visibility.Visible;
+
+        // Tab styling
+        TabSignIn.Foreground = signUp ? new SolidColorBrush(Color.FromRgb(0x6b, 0x72, 0x80)) : Brushes.White;
+        TabSignIn.FontWeight = signUp ? FontWeights.Medium : FontWeights.SemiBold;
+        TabSignIn.BorderBrush = signUp
+            ? new SolidColorBrush(Color.FromRgb(0x37, 0x41, 0x51))
+            : new SolidColorBrush(Color.FromRgb(0x7c, 0x3a, 0xed));
+
+        TabSignUp.Foreground = signUp ? Brushes.White : new SolidColorBrush(Color.FromRgb(0x6b, 0x72, 0x80));
+        TabSignUp.FontWeight = signUp ? FontWeights.SemiBold : FontWeights.Medium;
+        TabSignUp.BorderBrush = signUp
+            ? new SolidColorBrush(Color.FromRgb(0x7c, 0x3a, 0xed))
+            : new SolidColorBrush(Color.FromRgb(0x37, 0x41, 0x51));
+
+        // Toggle link text
+        if (signUp)
+        {
+            ToggleLink.Inlines.Clear();
+            ToggleLink.Inlines.Add(new System.Windows.Documents.Run("Already have an account? ") { Foreground = new SolidColorBrush(Color.FromRgb(0x6b, 0x72, 0x80)) });
+            ToggleLink.Inlines.Add(new System.Windows.Documents.Run("Sign in") { Foreground = new SolidColorBrush(Color.FromRgb(0xc0, 0x84, 0xfc)) });
+        }
+        else
+        {
+            ToggleLink.Inlines.Clear();
+            ToggleLink.Inlines.Add(new System.Windows.Documents.Run("Don't have an account? ") { Foreground = new SolidColorBrush(Color.FromRgb(0x6b, 0x72, 0x80)) });
+            ToggleLink.Inlines.Add(new System.Windows.Documents.Run("Sign up") { Foreground = new SolidColorBrush(Color.FromRgb(0xc0, 0x84, 0xfc)) });
+        }
+
+        ClearMessages();
     }
+
+    // ── Submit ───────────────────────────────────────────────────────────
 
     private async void BtnSubmit_Click(object sender, RoutedEventArgs e)
     {
@@ -69,12 +93,10 @@ public partial class LoginView : UserControl
                 await App.Auth.SignInWithEmailAsync(email, password);
             }
 
-            // Success — navigate to menu
             App.Navigation.NavigateTo(new MenuView());
         }
         catch (FirebaseAuthException ex)
         {
-            // Firebase sometimes includes extra detail after a colon — strip it
             string code = ex.Message.Split(':')[0].Trim();
             string msg = code switch
             {
@@ -86,8 +108,8 @@ public partial class LoginView : UserControl
                 "INVALID_LOGIN_CREDENTIALS" => "Incorrect email or password.",
                 "USER_NOT_FOUND" => "No account found with this email.",
                 "USER_DISABLED" => "This account has been disabled.",
-                "OPERATION_NOT_ALLOWED" => "Email/password sign-in is not enabled. Please enable it in the Firebase Console under Authentication → Sign-in method.",
-                "CONFIGURATION_NOT_FOUND" => "Firebase project not configured correctly. Check your API key.",
+                "OPERATION_NOT_ALLOWED" => "Email/password sign-in is not enabled.",
+                "CONFIGURATION_NOT_FOUND" => "Firebase project not configured correctly.",
                 "TOO_MANY_ATTEMPTS_TRY_LATER" => "Too many failed attempts. Please try again later.",
                 "MISSING_PASSWORD" => "Please enter a password.",
                 _ => ex.Message,
@@ -103,6 +125,8 @@ public partial class LoginView : UserControl
             SetLoading(false);
         }
     }
+
+    // ── Google ───────────────────────────────────────────────────────────
 
     private async void BtnGoogle_Click(object sender, RoutedEventArgs e)
     {
@@ -127,6 +151,16 @@ public partial class LoginView : UserControl
         }
     }
 
+    // ── Guest ────────────────────────────────────────────────────────────
+
+    private void BtnGuest_Click(object sender, RoutedEventArgs e)
+    {
+        // Continue without auth — navigate directly to menu
+        App.Navigation.NavigateTo(new MenuView());
+    }
+
+    // ── Forgot Password ──────────────────────────────────────────────────
+
     private async void ForgotLink_Click(object sender, MouseButtonEventArgs e)
     {
         string email = TxtEmail.Text.Trim();
@@ -139,10 +173,7 @@ public partial class LoginView : UserControl
         try
         {
             await App.Auth.SendPasswordResetAsync(email);
-            ShowError(""); // clear
-            TxtError.Foreground = FindResource("SuccessBrush") as System.Windows.Media.Brush;
-            TxtError.Text = "Password reset email sent!";
-            TxtError.Visibility = Visibility.Visible;
+            ShowSuccess("Password reset email sent!");
         }
         catch (Exception ex)
         {
@@ -150,23 +181,45 @@ public partial class LoginView : UserControl
         }
     }
 
+    // ── Keyboard ─────────────────────────────────────────────────────────
+
     private void TxtPassword_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)
             BtnSubmit_Click(sender, e);
     }
 
+    // ── Messages ─────────────────────────────────────────────────────────
+
     private void ShowError(string message)
     {
-        TxtError.Foreground = FindResource("ErrorBrush") as System.Windows.Media.Brush;
+        SuccessBorder.Visibility = Visibility.Collapsed;
         TxtError.Text = message;
-        TxtError.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+        ErrorBorder.Visibility = string.IsNullOrEmpty(message)
+            ? Visibility.Collapsed : Visibility.Visible;
     }
+
+    private void ShowSuccess(string message)
+    {
+        ErrorBorder.Visibility = Visibility.Collapsed;
+        TxtSuccess.Text = message;
+        SuccessBorder.Visibility = string.IsNullOrEmpty(message)
+            ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ClearMessages()
+    {
+        ErrorBorder.Visibility = Visibility.Collapsed;
+        SuccessBorder.Visibility = Visibility.Collapsed;
+    }
+
+    // ── Loading ──────────────────────────────────────────────────────────
 
     private void SetLoading(bool loading)
     {
         LoadingBar.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
         BtnSubmit.IsEnabled = !loading;
         BtnGoogle.IsEnabled = !loading;
+        BtnGuest.IsEnabled = !loading;
     }
 }

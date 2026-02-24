@@ -17,18 +17,22 @@ public partial class GameView : UserControl
     private readonly GeneratedBeatmap _beatmap;
     private readonly Difficulty _difficulty;
     private readonly double _effectiveSpeed;
+    private readonly bool _autoPlay;
+    private readonly double _audioSpeed;
 
     private GameEngine _engine = new();
     private GameRenderer _renderer = new();
     private AudioPlayer _audioPlayer = new();
     private bool _disposed;
 
-    public GameView(Song song, GeneratedBeatmap beatmap, Difficulty difficulty, double effectiveSpeed)
+    public GameView(Song song, GeneratedBeatmap beatmap, Difficulty difficulty, double effectiveSpeed, bool autoPlay = false, double audioSpeed = 1.0)
     {
         _song = song;
         _beatmap = beatmap;
         _difficulty = difficulty;
         _effectiveSpeed = effectiveSpeed;
+        _autoPlay = autoPlay;
+        _audioSpeed = audioSpeed;
         InitializeComponent();
     }
 
@@ -42,6 +46,7 @@ public partial class GameView : UserControl
         _engine.ScrollSpeed = settings.ScrollSpeed;
         _engine.SpeedMultiplier = _effectiveSpeed;
         _engine.MissHealthDip = settings.MissHealthDip;
+        _engine.AutoPlay = _autoPlay;
 
         // Health bar color
         try
@@ -51,9 +56,15 @@ public partial class GameView : UserControl
         }
         catch { }
 
-        // Load audio
+        // Load audio (with speed multiplier — applies both visual and audio speed)
         _audioPlayer.Volume = (float)settings.MusicVolume;
-        _audioPlayer.Load(_song.FilePath);
+        _audioPlayer.Load(_song.FilePath, _audioSpeed);
+
+        // Initialise volume sliders
+        MusicVolumeSlider.Value = settings.MusicVolume;
+        SfxVolumeSlider.Value = settings.SfxVolume;
+        MusicVolLabel.Text = $"{(int)(settings.MusicVolume * 100)}%";
+        SfxVolLabel.Text = $"{(int)(settings.SfxVolume * 100)}%";
 
         // Load beatmap into engine
         _engine.LoadBeatmap(_beatmap, _audioPlayer);
@@ -115,15 +126,33 @@ public partial class GameView : UserControl
         // Backtick instant retry
         if (key == "`" && App.Settings.Settings.BacktickRetryEnabled)
         {
-            RestartGame();
+            OnRestart(null, null);
             e.Handled = true;
             return;
         }
 
-        // Space to pause/unpause
+        // F11 — toggle fullscreen
+        if (e.Key == Key.F11)
+        {
+            ToggleFullScreenWindow();
+            e.Handled = true;
+            return;
+        }
+
+        // Space or Escape to pause
         if (e.Key == Key.Space)
         {
-            _engine.TogglePause();
+            TogglePause();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            if (_engine.State == GameState.Paused)
+                OnReturnToMenu(null, null);
+            else
+                TogglePause();
             e.Handled = true;
             return;
         }
@@ -151,24 +180,96 @@ public partial class GameView : UserControl
     // ── Escape handling (called from MainWindow) ─────────────────────────
     public void HandleEscape()
     {
-        if (_engine.State == GameState.Playing)
-        {
-            _engine.Pause();
-        }
-        else if (_engine.State == GameState.Paused)
-        {
-            // Exit to song select
-            Cleanup();
-            App.Navigation.NavigateTo(new SongSelectView());
-        }
+        if (_engine.State == GameState.Paused)
+            OnReturnToMenu(null, null);
+        else
+            TogglePause();
+    }
+
+    // ── Pause helpers ────────────────────────────────────────────────────
+    private void TogglePause()
+    {
+        _engine.TogglePause();
+        PauseOverlay.Visibility = _engine.State == GameState.Paused
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnResume(object? sender, RoutedEventArgs? e)
+    {
+        if (_engine.State != GameState.Paused) return;
+        _engine.Resume();
+        PauseOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnRestart(object? sender, RoutedEventArgs? e)
+    {
+        PauseOverlay.Visibility = Visibility.Collapsed;
+        RestartGame();
+    }
+
+    private void OnReturnToMenu(object? sender, RoutedEventArgs? e)
+    {
+        Cleanup();
+        App.Navigation.NavigateTo(new MenuView());
     }
 
     // ── Restart ──────────────────────────────────────────────────────────
     private void RestartGame()
     {
+        if (_disposed) return;
+
+        // Recreate AudioPlayer to avoid NAudio state corruption after Stop()
         _audioPlayer.Stop();
+        _audioPlayer.Dispose();
+        _audioPlayer = new AudioPlayer();
+        _audioPlayer.Volume = (float)App.Settings.Settings.MusicVolume;
+        _audioPlayer.Load(_song.FilePath, _audioSpeed);
+
         _engine.LoadBeatmap(_beatmap, _audioPlayer);
         _engine.Start();
+    }
+
+    // ── Volume Controls ─────────────────────────────────────────────────
+    private void MusicVolume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_disposed || _audioPlayer == null) return;
+        double vol = MusicVolumeSlider.Value;
+        _audioPlayer.Volume = (float)vol;
+        if (MusicVolLabel != null) MusicVolLabel.Text = $"{(int)(vol * 100)}%";
+    }
+
+    private void SfxVolume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_disposed) return;
+        double vol = SfxVolumeSlider.Value;
+        if (SfxVolLabel != null) SfxVolLabel.Text = $"{(int)(vol * 100)}%";
+        // SFX volume is used by the engine's sound effects (if any)
+    }
+
+    // ── Fullscreen Toggle (F11) ──────────────────────────────────────────
+    private static void ToggleFullScreenWindow()
+    {
+        var win = Application.Current.MainWindow;
+        if (win == null) return;
+
+        bool isFullscreen = win.WindowStyle == WindowStyle.None
+                            && win.WindowState == WindowState.Maximized;
+        if (!isFullscreen)
+        {
+            win.WindowState = WindowState.Normal;
+            win.WindowStyle = WindowStyle.None;
+            win.ResizeMode  = ResizeMode.NoResize;
+            win.WindowState = WindowState.Maximized;
+            App.Settings.Settings.FullScreen = true;
+        }
+        else
+        {
+            win.ResizeMode  = ResizeMode.CanResize;
+            win.WindowStyle = WindowStyle.SingleBorderWindow;
+            win.WindowState = WindowState.Normal;
+            App.Settings.Settings.FullScreen = false;
+        }
+        App.Settings.Save();
     }
 
     // ── Game End ─────────────────────────────────────────────────────────

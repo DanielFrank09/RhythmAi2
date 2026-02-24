@@ -33,6 +33,10 @@ public class GameSettings
     // Toggles
     public bool GhostKeyEnabled { get; set; } = false;
     public bool BacktickRetryEnabled { get; set; } = false;
+    public bool FullScreen { get; set; } = false;
+
+    // Song play history (songId → last played UTC)
+    public Dictionary<string, DateTime> LastPlayed { get; set; } = new();
 }
 
 // ── Cosmetic state (synced via Firestore) ────────────────────────────────

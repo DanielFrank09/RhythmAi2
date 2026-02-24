@@ -95,6 +95,9 @@ public class ScoreEngine
         UpdateAccuracy(s);
     }
 
+    /// <summary>Add bonus points (hold ticks, hold completion) without affecting combo or accuracy.</summary>
+    public void AddBonusPoints(int points) => State.Score += points;
+
     private static int ComputeMultiplier(int combo)
     {
         int mult = 1;

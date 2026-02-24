@@ -6,10 +6,10 @@ public enum HitJudgment { Perfect, Good, Miss }
 // ── Timing windows (±seconds) ────────────────────────────────────────────
 public class HitWindow
 {
-    /// <summary>±45 ms</summary>
-    public double Perfect { get; set; } = 0.045;
-    /// <summary>±100 ms</summary>
-    public double Good { get; set; } = 0.100;
+    /// <summary>±100 ms — generous window for perfect hits</summary>
+    public double Perfect { get; set; } = 0.100;
+    /// <summary>±180 ms — wide enough to feel fair</summary>
+    public double Good { get; set; } = 0.180;
 }
 
 // ── Live score state during gameplay ─────────────────────────────────────

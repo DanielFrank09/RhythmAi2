@@ -13,9 +13,9 @@ public partial class SongSelectView : UserControl
     {
         [Difficulty.Easy]    = 0.85,
         [Difficulty.Medium]  = 0.95,
-        [Difficulty.Hard]    = 0.96,
-        [Difficulty.Extreme] = 1.08,
-        [Difficulty.Deadly]  = 1.15,
+        [Difficulty.Hard]    = 1.35,
+        [Difficulty.Extreme] = 1.55,
+        [Difficulty.Deadly]  = 1.75,
     };
 
     private Difficulty _selectedDifficulty = Difficulty.Medium;
@@ -23,6 +23,8 @@ public partial class SongSelectView : UserControl
     private GeneratedBeatmap? _currentBeatmap;
     private AudioPlayer? _demoPlayer;
     private bool _isGenerating;
+    private Song? _lastGeneratedSong;
+    private Difficulty _lastGeneratedDifficulty;
 
     public SongSelectView()
     {
@@ -50,19 +52,22 @@ public partial class SongSelectView : UserControl
         StopDemo();
     }
 
-    // ── Song selection ───────────────────────────────────────────────────
-    private void SongList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    // ── Song selection — auto-generate beatmap ──────────────────────────
+    private async void SongList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         _currentBeatmap = null;
         PlayBtn.IsEnabled = false;
         StopDemo();
 
         if (SongList.SelectedItem is Song song)
-            StatusText.Text = $"Selected: {song.DisplayName}";
+        {
+            StatusText.Text = $"Selected: {song.DisplayName} — generating beatmap...";
+            await GenerateBeatmap(song);
+        }
     }
 
-    // ── Difficulty ───────────────────────────────────────────────────────
-    private void Diff_Click(object sender, RoutedEventArgs e)
+    // ── Difficulty — re-generate if song selected ────────────────────────
+    private async void Diff_Click(object sender, RoutedEventArgs e)
     {
         if (sender is RadioButton rb && rb.Tag is string tagStr &&
             Enum.TryParse<Difficulty>(tagStr, out var diff))
@@ -72,6 +77,13 @@ public partial class SongSelectView : UserControl
             PlayBtn.IsEnabled = false;
             App.Settings.Settings.LastDifficulty = diff;
             App.Settings.Save();
+
+            // Re-generate for current song
+            if (SongList.SelectedItem is Song song)
+            {
+                StatusText.Text = $"Regenerating for {diff}...";
+                await GenerateBeatmap(song);
+            }
         }
     }
 
@@ -161,28 +173,22 @@ public partial class SongSelectView : UserControl
         _demoPlayer = null;
     }
 
-    // ── Play / Generate beatmap ──────────────────────────────────────────
-    private async void Play_Click(object sender, RoutedEventArgs e)
+    // ── Generate beatmap (called on song select or difficulty change) ────
+    private async Task GenerateBeatmap(Song song)
     {
-        if (SongList.SelectedItem is not Song song) return;
+        if (_isGenerating) return;
 
-        if (_currentBeatmap != null)
+        // Skip if already generated for same song+difficulty
+        if (_currentBeatmap != null && _lastGeneratedSong?.Id == song.Id && _lastGeneratedDifficulty == _selectedDifficulty)
         {
-            LaunchGame(song, _currentBeatmap);
+            PlayBtn.IsEnabled = true;
             return;
         }
 
-        await GenerateAndPlay(song);
-    }
-
-    private async Task GenerateAndPlay(Song song)
-    {
-        if (_isGenerating) return;
         _isGenerating = true;
         PlayBtn.IsEnabled = false;
         GenProgress.Visibility = Visibility.Visible;
         GenProgress.Value = 0;
-        StatusText.Text = "Generating beatmap...";
         StopDemo();
 
         try
@@ -190,7 +196,8 @@ public partial class SongSelectView : UserControl
             var audioPlayer = new AudioPlayer();
             audioPlayer.Load(song.FilePath);
             var monoSamples = audioPlayer.GetMonoSamples();
-            int sampleRate = 44100;
+            int sampleRate = audioPlayer.SampleRate;
+            audioPlayer.Dispose();
 
             var generator = new BeatmapGenerator();
             GeneratedBeatmap? beatmap = null;
@@ -201,27 +208,41 @@ public partial class SongSelectView : UserControl
                     progress => Dispatcher.Invoke(() =>
                     {
                         GenProgress.Value = progress;
-                        StatusText.Text = $"Generating beatmap... {progress}%";
+                        StatusText.Text = $"Analyzing audio... {progress}%";
                     }));
             });
 
-            if (beatmap != null)
+            if (beatmap != null && beatmap.Notes.Count > 0)
             {
                 _currentBeatmap = beatmap;
-                StatusText.Text = $"Ready — {beatmap.Notes.Count} notes, {beatmap.Bpm:F0} BPM";
+                _lastGeneratedSong = song;
+                _lastGeneratedDifficulty = _selectedDifficulty;
+                StatusText.Text = $"Ready! {beatmap.Notes.Count} notes • {beatmap.Bpm:F0} BPM — Click Start Game";
                 PlayBtn.IsEnabled = true;
-                LaunchGame(song, beatmap);
+            }
+            else
+            {
+                StatusText.Text = "No beats detected in this file. Try a different song or difficulty.";
             }
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Error: {ex.Message}";
+            StatusText.Text = $"Error analyzing audio: {ex.Message}";
         }
         finally
         {
             _isGenerating = false;
             GenProgress.Visibility = Visibility.Collapsed;
         }
+    }
+
+    // ── Play — launch game with existing beatmap ─────────────────────────
+    private void Play_Click(object sender, RoutedEventArgs e)
+    {
+        if (SongList.SelectedItem is not Song song) return;
+        if (_currentBeatmap == null) return;
+
+        LaunchGame(song, _currentBeatmap);
     }
 
     private void LaunchGame(Song song, GeneratedBeatmap beatmap)
@@ -231,6 +252,7 @@ public partial class SongSelectView : UserControl
         App.Settings.Settings.SpeedMultiplier = _speedMultiplier;
         App.Settings.Save();
 
+        StopDemo();
         App.Navigation.NavigateTo(new GameView(song, beatmap, _selectedDifficulty, effectiveSpeed));
     }
 

@@ -42,6 +42,16 @@ public partial class App : Application
 
         var mainWindow = new MainWindow();
         mainWindow.Show();
+
+        // Apply saved fullscreen preference
+        if (Settings.Settings.FullScreen)
+        {
+            // Must go Normal → set style → Maximized to get correct fullscreen bounds
+            mainWindow.WindowState = WindowState.Normal;
+            mainWindow.WindowStyle = WindowStyle.None;
+            mainWindow.ResizeMode  = ResizeMode.NoResize;
+            mainWindow.WindowState = WindowState.Maximized;
+        }
     }
 
     public static void LoadCosmetics()

@@ -247,6 +247,38 @@ export class BeatmapGenerator {
 
     onProgress?.(25); // Beat detection complete
 
+    // ── 1b. Vocal onset detection ────────────────────────────────────────────
+    //    Run a separate spectral flux pass focused only on the vocal frequency
+    //    range (180-4500 Hz). This catches syllable/word onsets that the
+    //    full-spectrum detector misses in songs with weak percussion but
+    //    strong vocals. Merge any new onsets into the beat list.
+    const vocalOnsets = this.detectVocalOnsets(audioBuffer, profile.minGlobalGap);
+    const existingTimes = new Set(detection.beats.map(b => Math.round(b.time * 100)));
+    let mergedNewOnsets = 0;
+    for (const vo of vocalOnsets) {
+      // Only add if no existing beat is within minGlobalGap
+      const key = Math.round(vo.time * 100);
+      let tooClose = existingTimes.has(key);
+      if (!tooClose) {
+        for (const eb of detection.beats) {
+          if (Math.abs(eb.time - vo.time) < profile.minGlobalGap) {
+            tooClose = true;
+            break;
+          }
+        }
+      }
+      if (!tooClose) {
+        detection.beats.push(vo);
+        existingTimes.add(key);
+        mergedNewOnsets++;
+      }
+    }
+    if (mergedNewOnsets > 0) {
+      detection.beats.sort((a, b) => a.time - b.time);
+    }
+
+    onProgress?.(27); // Vocal onset detection complete
+
     // ── 2. Filter by strength floor ────────────────────────────────────────
     let beats = detection.beats.filter(b => b.strength >= profile.strengthFloor);
 
@@ -661,6 +693,99 @@ export class BeatmapGenerator {
     }
 
     return weights;
+  }
+
+  // ── Vocal onset detection ──────────────────────────────────────────────────
+
+  /**
+   * Detect onsets specifically in the vocal frequency range (180–4500 Hz).
+   * Uses spectral flux computed only from vocal-band FFT bins, with adaptive
+   * thresholding to find syllable/word boundaries. This catches vocal onsets
+   * that full-spectrum detection misses in songs with weak percussion.
+   *
+   * Returns DetectedBeat[] so results can be merged directly into the beat list.
+   */
+  private detectVocalOnsets(
+    buffer: AudioBuffer,
+    minGap: number,
+  ): DetectedBeat[] {
+    const pcm = buffer.getChannelData(0);
+    const sr = buffer.sampleRate;
+    const N = 1024;
+    const hop = 512;
+    const numFrames = Math.floor((pcm.length - N) / hop) + 1;
+    if (numFrames < 10) return [];
+
+    const hzPerBin = sr / N;
+    const vocalLowBin = Math.floor(180 / hzPerBin);
+    const vocalHighBin = Math.min(Math.ceil(4500 / hzPerBin), N / 2 - 1);
+
+    // Hann window
+    const win = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (N - 1)));
+    }
+
+    // Compute vocal-band spectral flux
+    const flux = new Float32Array(numFrames);
+    let prevMag = new Float32Array(vocalHighBin - vocalLowBin + 1);
+
+    for (let f = 0; f < numFrames; f++) {
+      const offset = f * hop;
+      const real = new Float32Array(N);
+      const imag = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        real[i] = (pcm[offset + i] ?? 0) * win[i];
+        imag[i] = 0;
+      }
+      this.fft(real, imag);
+
+      // Only compute magnitude for vocal-band bins
+      const mag = new Float32Array(vocalHighBin - vocalLowBin + 1);
+      let fluxVal = 0;
+      for (let bin = vocalLowBin; bin <= vocalHighBin; bin++) {
+        const idx = bin - vocalLowBin;
+        mag[idx] = Math.sqrt(real[bin] * real[bin] + imag[bin] * imag[bin]);
+        const diff = mag[idx] - prevMag[idx];
+        if (diff > 0) fluxVal += diff;
+      }
+      flux[f] = fluxVal;
+      prevMag = mag;
+    }
+
+    // Adaptive peak-picking on vocal flux
+    const windowSize = 10;
+    const threshMult = 1.6; // slightly stricter than general detector to avoid noise
+    let maxFlux = 0;
+    for (let f = 0; f < numFrames; f++) {
+      if (flux[f] > maxFlux) maxFlux = flux[f];
+    }
+    if (maxFlux === 0) return [];
+
+    // Normalise
+    for (let f = 0; f < numFrames; f++) flux[f] /= maxFlux;
+
+    const onsets: DetectedBeat[] = [];
+    let lastOnsetTime = -999;
+
+    for (let f = windowSize; f < numFrames - 1; f++) {
+      // Local average
+      let sum = 0;
+      for (let w = f - windowSize; w < f; w++) sum += flux[w];
+      const localAvg = sum / windowSize;
+
+      const threshold = localAvg * threshMult + 0.05;
+
+      if (flux[f] > threshold && flux[f] > flux[f - 1] && flux[f] >= flux[f + 1]) {
+        const time = (f * hop) / sr;
+        if (time - lastOnsetTime >= minGap && time >= 1.0) {
+          onsets.push({ time, strength: Math.min(1, flux[f] * 0.85) });
+          lastOnsetTime = time;
+        }
+      }
+    }
+
+    return onsets;
   }
 
   // ── Lane assignment ──────────────────────────────────────────────────────

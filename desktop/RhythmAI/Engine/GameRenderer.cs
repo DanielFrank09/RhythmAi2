@@ -1,12 +1,13 @@
 using RhythmAI.Models;
 using SkiaSharp;
+using System.Diagnostics;
 
 namespace RhythmAI.Engine;
 
 /// <summary>
 /// SkiaSharp-based renderer for the rhythm game.
 /// Draws: background, highway, notes, hit zone, ALL HUD elements (health, score,
-/// combo, multiplier, judgments, progress, speed indicator).
+/// combo, multiplier, judgments, progress, speed indicator, FPS).
 /// </summary>
 public class GameRenderer : IDisposable
 {
@@ -31,9 +32,9 @@ public class GameRenderer : IDisposable
     private static readonly SKColor MissColor    = new(0x66, 0x66, 0x66);
 
     private const float HitZoneOffset = 150f;
-    private const float NoteWidth     = 60f;
-    private const float NoteHeight    = 36f;
-    private const float NoteRadius    = 8f;
+    private const float NoteWidth     = 80f;   // fills ~90% of lane
+    private const float NoteHeight    = 32f;   // taller rectangle, easier to hit
+    private const float NoteRadius    = 7f;    // corner radius
     private const float HealthBarH    = 8f;
 
     // Pre-allocated paints
@@ -42,7 +43,8 @@ public class GameRenderer : IDisposable
     private readonly SKPaint _mono  = new() { IsAntialias = true, Typeface = SKTypeface.FromFamilyName("Cascadia Code", SKFontStyle.Bold) };
     private readonly SKPaint _line  = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 1, IsAntialias = true };
 
-    // Health bar color (user-selectable)
+    // Health bar base colour (user-selectable cosmetic — used at full health).
+    // At low health the bar automatically shifts to yellow then red regardless of this setting.
     public SKColor HealthBarColor { get; set; } = new(0x22, 0xC5, 0x5E);
 
     // Leaderboard data
@@ -51,8 +53,24 @@ public class GameRenderer : IDisposable
     // Opponent data (multiplayer)
     public OpponentState? Opponent { get; set; }
 
+    // ── FPS counter ──────────────────────────────────────────────────────
+    private readonly Stopwatch _fpsStopwatch = Stopwatch.StartNew();
+    private int _frameCount;
+    private double _fps;
+    private long _lastFpsTick;
+
     public void Render(SKCanvas canvas, float w, float h, GameEngine engine)
     {
+        // ── FPS calculation (updated once per second)
+        _frameCount++;
+        long now = _fpsStopwatch.ElapsedMilliseconds;
+        if (now - _lastFpsTick >= 1000)
+        {
+            _fps = _frameCount * 1000.0 / (now - _lastFpsTick);
+            _frameCount = 0;
+            _lastFpsTick = now;
+        }
+
         canvas.Clear(BgColor);
 
         int lanes = engine.LaneCount;
@@ -64,11 +82,15 @@ public class GameRenderer : IDisposable
         // ── Background gradient
         DrawBackground(canvas, w, h);
 
+        // ── Critical health vignette (drawn early so HUD sits on top)
+        if (engine.Health < 0.30 && !engine.AutoPlay)
+            DrawCriticalVignette(canvas, w, h, engine.Health);
+
         // ── Health bar (top, full width)
         DrawHealthBar(canvas, w, engine.Health);
 
         // ── Highway
-        DrawHighway(canvas, hwLeft, hwWidth, laneW, lanes, h);
+        DrawHighway(canvas, hwLeft, hwWidth, laneW, lanes, h, engine.SongTime, engine.EffectiveSpeed);
 
         // ── Hit zone
         DrawHitZone(canvas, hwLeft, hwWidth, laneW, lanes, hitY);
@@ -87,10 +109,24 @@ public class GameRenderer : IDisposable
             float noteX = hwLeft + note.Lane * laneW + (laneW - NoteWidth) / 2f;
             if (note.HoldDuration > 0 && note.State == NoteState.Active)
             {
-                float holdEndY = note.Y - (float)(note.HoldDuration * engine.EffectiveSpeed);
-                DrawHoldTail(canvas, noteX, note.Y, holdEndY, note.Lane);
+                if (note.IsBeingHeld)
+                {
+                    // Anchor tail base at hit zone; shrink tail as time passes
+                    double remaining = (note.Time + note.HoldDuration) - engine.SongTime;
+                    float holdTopY = hitY - (float)(remaining * engine.EffectiveSpeed);
+                    DrawHoldTail(canvas, noteX, hitY, holdTopY, note.Lane);
+                }
+                else
+                {
+                    float holdEndY = note.Y - (float)(note.HoldDuration * engine.EffectiveSpeed);
+                    DrawHoldTail(canvas, noteX, note.Y, holdEndY, note.Lane);
+                    DrawNote(canvas, noteX, note.Y, note, engine.SongTime);
+                }
             }
-            DrawNote(canvas, noteX, note.Y, note, engine.SongTime);
+            else
+            {
+                DrawNote(canvas, noteX, note.Y, note, engine.SongTime);
+            }
         }
 
         // ── Hit splashes + judgment text
@@ -104,16 +140,10 @@ public class GameRenderer : IDisposable
             DrawSplash(canvas, cx, hitY, splash.Judgment, progress);
         }
 
-        // ── HUD: Score (top-left)
-        DrawScore(canvas, engine.Score.State);
+        // ── HUD: Horizontal stat bar (score | combo | accuracy | multiplier)
+        DrawHudBar(canvas, w, engine.Score.State, engine.CurrentSpeedMapMult * engine.SpeedMultiplier);
 
-        // ── HUD: Multiplier badge (top-right)
-        DrawMultiplier(canvas, w, engine.Score.State.Multiplier);
-
-        // ── HUD: Speed indicator (below multiplier)
-        DrawSpeedIndicator(canvas, w, engine.CurrentSpeedMapMult * engine.SpeedMultiplier);
-
-        // ── HUD: Combo (centre above hit zone)
+        // ── HUD: Combo pop (centre-screen, big animated number)
         DrawCombo(canvas, w, hitY, engine.Score.State);
 
         // ── HUD: Progress bar (very bottom)
@@ -126,6 +156,9 @@ public class GameRenderer : IDisposable
         // ── HUD: Opponent VS panel (right side)
         if (Opponent != null)
             DrawOpponentPanel(canvas, w, h);
+
+        // ── HUD: FPS counter (bottom-left corner)
+        DrawFps(canvas, h);
 
         // ── Pause overlay
         if (engine.State == GameState.Paused)
@@ -146,41 +179,134 @@ public class GameRenderer : IDisposable
     }
 
     // ── Health Bar ───────────────────────────────────────────────────────
+    //  Spec: top 0, full width, 8px, track rgba(255,255,255,0.12)
+    //  Fill glow: box-shadow 0 0 18px + 0 0 30px, transition 120ms
+    //  Color shifts: user color at full → yellow at 50% → red at 0%
 
     private void DrawHealthBar(SKCanvas canvas, float w, double health)
     {
-        // Dark track
-        _fill.Color = new SKColor(0x1F, 0x29, 0x37);
+        // Track: rgba(255,255,255,0.12)
+        _fill.Color = new SKColor(0xFF, 0xFF, 0xFF, 31);
         canvas.DrawRect(0, 0, w, HealthBarH, _fill);
 
-        // Coloured fill
-        float fillW = (float)(w * Math.Clamp(health, 0, 1));
-        _fill.Color = HealthBarColor;
+        float h01 = (float)Math.Clamp(health, 0, 1);
+        float fillW = w * h01;
+        SKColor barColor = GetHealthBarColor(h01);
+
+        _fill.Color = barColor;
         canvas.DrawRect(0, 0, fillW, HealthBarH, _fill);
 
-        // Glow when health is high
-        if (health > 0.7)
+        // Glow below health bar
+        if (fillW > 0)
         {
-            var glow = HealthBarColor.WithAlpha(40);
-            _fill.Color = glow;
-            canvas.DrawRect(0, HealthBarH, fillW, 4, _fill);
+            _fill.Color = barColor.WithAlpha(50);
+            canvas.DrawRect(0, HealthBarH, fillW, 6, _fill);
+            _fill.Color = barColor.WithAlpha(20);
+            canvas.DrawRect(0, HealthBarH + 6, fillW, 10, _fill);
         }
+    }
+
+    // Smooth health gradient: user colour → yellow → red
+    private SKColor GetHealthBarColor(float health)
+    {
+        if (health >= 0.5f)
+        {
+            // Lerp from yellow to the user's chosen colour as health rises from 50% → 100%
+            float t = (health - 0.5f) * 2f;
+            return LerpColor(new SKColor(0xFA, 0xCC, 0x15), HealthBarColor, t);
+        }
+        else
+        {
+            // Lerp from red to yellow as health rises from 0% → 50%
+            float t = health * 2f;
+            return LerpColor(new SKColor(0xEF, 0x44, 0x44), new SKColor(0xFA, 0xCC, 0x15), t);
+        }
+    }
+
+    private static SKColor LerpColor(SKColor a, SKColor b, float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return new SKColor(
+            (byte)(a.Red   + (b.Red   - a.Red)   * t),
+            (byte)(a.Green + (b.Green - a.Green) * t),
+            (byte)(a.Blue  + (b.Blue  - a.Blue)  * t));
+    }
+
+    // ── Critical Health Vignette ─────────────────────────────────────────
+
+    private void DrawCriticalVignette(SKCanvas canvas, float w, float h, double health)
+    {
+        // Intensity ramps from 0 at 30% health to 1 at 0% health
+        float intensity = (float)((0.30 - health) / 0.30);
+        // Pulse at ~1.5 Hz
+        float pulse = (float)(0.55 + 0.45 * Math.Sin(_fpsStopwatch.ElapsedMilliseconds / 340.0));
+        byte alpha = (byte)(110 * intensity * pulse);
+
+        var red = new SKColor(0xEF, 0x44, 0x44);
+        float edge = Math.Min(w, h) * 0.25f;
+
+        DrawEdgeGlow(canvas, new SKPoint(0, 0), new SKPoint(0, edge),
+                     red.WithAlpha(alpha), 0, 0, w, edge);
+        DrawEdgeGlow(canvas, new SKPoint(0, h), new SKPoint(0, h - edge),
+                     red.WithAlpha(alpha), 0, h - edge, w, edge);
+        DrawEdgeGlow(canvas, new SKPoint(0, 0), new SKPoint(edge, 0),
+                     red.WithAlpha(alpha), 0, 0, edge, h);
+        DrawEdgeGlow(canvas, new SKPoint(w, 0), new SKPoint(w - edge, 0),
+                     red.WithAlpha(alpha), w - edge, 0, edge, h);
+    }
+
+    private void DrawEdgeGlow(SKCanvas canvas,
+        SKPoint from, SKPoint to, SKColor colour,
+        float rx, float ry, float rw, float rh)
+    {
+        using var sh = SKShader.CreateLinearGradient(
+            from, to,
+            new[] { colour, SKColors.Transparent },
+            null, SKShaderTileMode.Clamp);
+        _fill.Shader = sh;
+        canvas.DrawRect(rx, ry, rw, rh, _fill);
+        _fill.Shader = null;
     }
 
     // ── Highway ──────────────────────────────────────────────────────────
 
     private void DrawHighway(SKCanvas canvas, float left, float totalW,
-        float laneW, int lanes, float h)
+        float laneW, int lanes, float h, double songTime, double speed)
     {
-        _fill.Color = new SKColor(0x10, 0x10, 0x18, 180);
+        // Dark sleek neck background
+        using var neckShader = SKShader.CreateLinearGradient(
+            new SKPoint(left, 0), new SKPoint(left + totalW, 0),
+            new[] { new SKColor(0x05, 0x05, 0x08, 220), new SKColor(0x15, 0x15, 0x20, 240), new SKColor(0x05, 0x05, 0x08, 220) },
+            null, SKShaderTileMode.Clamp);
+        _fill.Shader = neckShader;
         canvas.DrawRect(left, 0, totalW, h, _fill);
+        _fill.Shader = null;
 
-        _line.Color = new SKColor(255, 255, 255, 20);
-        for (int i = 0; i <= lanes; i++)
+        // Neck borders
+        _line.Color = new SKColor(255, 255, 255, 40);
+        _line.StrokeWidth = 4;
+        canvas.DrawLine(left, 0, left, h, _line);
+        canvas.DrawLine(left + totalW, 0, left + totalW, h, _line);
+
+        // Moving Frets
+        _line.Color = new SKColor(255, 255, 255, 15);
+        _line.StrokeWidth = 2;
+        float fretSpacing = 200f;
+        float offset = (float)((songTime * speed) % fretSpacing);
+        for (float y = h + offset; y > -fretSpacing; y -= fretSpacing)
         {
-            float x = left + i * laneW;
-            canvas.DrawLine(x, 0, x, h, _line);
+            canvas.DrawLine(left, y, left + totalW, y, _line);
         }
+
+        // Guitar Strings (center of each lane)
+        _line.Color = new SKColor(200, 200, 220, 60);
+        _line.StrokeWidth = 3;
+        for (int i = 0; i < lanes; i++)
+        {
+            float cx = left + i * laneW + laneW / 2f;
+            canvas.DrawLine(cx, 0, cx, h, _line);
+        }
+        _line.StrokeWidth = 1;
     }
 
     // ── Hit Zone ─────────────────────────────────────────────────────────
@@ -188,16 +314,37 @@ public class GameRenderer : IDisposable
     private void DrawHitZone(SKCanvas canvas, float left, float totalW,
         float laneW, int lanes, float hitY)
     {
-        for (int i = 0; i < lanes; i++)
-        {
-            float x = left + i * laneW;
-            _fill.Color = LaneColors[i % LaneColors.Length].WithAlpha(60);
-            canvas.DrawRect(x, hitY - 3, laneW, 6, _fill);
-        }
-
-        _line.Color = new SKColor(255, 255, 255, 120);
+        // Thin strike line across whole highway
+        _line.Color = new SKColor(255, 255, 255, 60);
         _line.StrokeWidth = 2;
         canvas.DrawLine(left, hitY, left + totalW, hitY, _line);
+        _line.StrokeWidth = 1;
+
+        // Rectangular receptors — mirror the note shape
+        for (int i = 0; i < lanes; i++)
+        {
+            float rx = left + i * laneW + (laneW - NoteWidth) / 2f;
+            var color = LaneColors[i % LaneColors.Length];
+
+            // Outer glow border
+            _line.Color = color.WithAlpha(90);
+            _line.StrokeWidth = 3;
+            var outerRect = new SKRect(rx - 4, hitY - NoteHeight / 2f - 4,
+                                       rx + NoteWidth + 4, hitY + NoteHeight / 2f + 4);
+            canvas.DrawRoundRect(outerRect, NoteRadius + 3, NoteRadius + 3, _line);
+
+            // Dark fill
+            _fill.Color = new SKColor(0, 0, 0, 160);
+            canvas.DrawRoundRect(
+                new SKRect(rx, hitY - NoteHeight / 2f, rx + NoteWidth, hitY + NoteHeight / 2f),
+                NoteRadius, NoteRadius, _fill);
+
+            // Subtle tinted fill
+            _fill.Color = color.WithAlpha(35);
+            canvas.DrawRoundRect(
+                new SKRect(rx, hitY - NoteHeight / 2f, rx + NoteWidth, hitY + NoteHeight / 2f),
+                NoteRadius, NoteRadius, _fill);
+        }
         _line.StrokeWidth = 1;
     }
 
@@ -221,16 +368,31 @@ public class GameRenderer : IDisposable
     private void DrawLaneGlow(SKCanvas canvas, float x, float laneW, float hitY, int lane)
     {
         var c = LaneColors[lane % LaneColors.Length];
-        // 12px glow equivalent
-        _fill.Color = c.WithAlpha(45);
-        canvas.DrawRect(x, hitY - 60, laneW, 120, _fill);
+        // Gradient bloom from hit zone upward
+        float noteX = x + (laneW - NoteWidth) / 2f;
+        using var shader = SKShader.CreateLinearGradient(
+            new SKPoint(noteX + NoteWidth / 2f, hitY + NoteHeight / 2f),
+            new SKPoint(noteX + NoteWidth / 2f, hitY - 120),
+            new[] { c.WithAlpha(80), c.WithAlpha(0) },
+            null, SKShaderTileMode.Clamp);
+        _fill.Shader = shader;
+        canvas.DrawRect(x, hitY - 120, laneW, 130, _fill);
+        _fill.Shader = null;
+
+        // Bright flash on the receptor itself
+        _fill.Color = c.WithAlpha(90);
+        canvas.DrawRoundRect(
+            new SKRect(noteX, hitY - NoteHeight / 2f, noteX + NoteWidth, hitY + NoteHeight / 2f),
+            NoteRadius, NoteRadius, _fill);
     }
 
     // ── Note ─────────────────────────────────────────────────────────────
 
     private void DrawNote(SKCanvas canvas, float x, float y, ActiveNote note, double songTime)
     {
-        if (y < -NoteHeight * 2 || y > 2000) return;
+        if (y < -NoteHeight * 4 || y > 2000) return;
+        // Skip head drawing for held notes — hold tail IS the visual
+        if (note.IsBeingHeld) return;
 
         var baseColor = LaneColors[note.Lane % LaneColors.Length];
         float alpha = 1f;
@@ -238,7 +400,7 @@ public class GameRenderer : IDisposable
         if (note.State == NoteState.Hit)
         {
             double elapsed = songTime - note.JudgedAt;
-            alpha = Math.Max(0f, 1f - (float)(elapsed / 0.3));
+            alpha = Math.Max(0f, 1f - (float)(elapsed / 0.25));
             if (alpha <= 0) return;
         }
         else if (note.State == NoteState.Missed)
@@ -247,154 +409,282 @@ public class GameRenderer : IDisposable
             baseColor = MissColor;
         }
 
-        // Body
-        _fill.Color = baseColor.WithAlpha((byte)(255 * alpha));
         var rect = new SKRect(x, y - NoteHeight / 2f, x + NoteWidth, y + NoteHeight / 2f);
-        canvas.DrawRoundRect(rect, NoteRadius, NoteRadius, _fill);
 
-        // Inner highlight
-        _fill.Color = new SKColor(255, 255, 255, (byte)(60 * alpha));
-        var inner = new SKRect(x + 3, y - NoteHeight / 2f + 3, x + NoteWidth - 3, y - 2);
-        canvas.DrawRoundRect(inner, 4, 4, _fill);
-
-        // Trail
         if (note.State == NoteState.Active)
         {
-            _fill.Color = baseColor.WithAlpha(25);
-            var trail = new SKRect(x + 4, y - NoteHeight * 1.5f, x + NoteWidth - 4, y - NoteHeight / 2f);
-            canvas.DrawRoundRect(trail, 4, 4, _fill);
+            // Outer glow halo
+            _fill.Color = baseColor.WithAlpha(55);
+            var glowRect = new SKRect(rect.Left - 5, rect.Top - 5, rect.Right + 5, rect.Bottom + 5);
+            canvas.DrawRoundRect(glowRect, NoteRadius + 3, NoteRadius + 3, _fill);
         }
+
+        // Main body
+        _fill.Color = baseColor.WithAlpha((byte)(255 * alpha));
+        canvas.DrawRoundRect(rect, NoteRadius, NoteRadius, _fill);
+
+        // Bright top-edge highlight (gives a 3-D lit look)
+        _fill.Color = new SKColor(255, 255, 255, (byte)(110 * alpha));
+        var highlight = new SKRect(rect.Left + 4, rect.Top + 2, rect.Right - 4, rect.Top + NoteHeight * 0.4f);
+        canvas.DrawRoundRect(highlight, NoteRadius - 2, NoteRadius - 2, _fill);
     }
 
     // ── Hold Tail ────────────────────────────────────────────────────────
 
     private void DrawHoldTail(SKCanvas canvas, float x, float startY, float endY, int lane)
     {
-        _fill.Color = LaneColors[lane % LaneColors.Length].WithAlpha(100);
-        float tailW = NoteWidth * 0.6f;
-        float tailX = x + (NoteWidth - tailW) / 2f;
-        float top = Math.Min(startY, endY);
+        var color = LaneColors[lane % LaneColors.Length];
+        float top    = Math.Min(startY, endY);
         float bottom = Math.Max(startY, endY);
-        canvas.DrawRoundRect(new SKRect(tailX, top, tailX + tailW, bottom), 4, 4, _fill);
+
+        // Wide outer glow (same width as the note)
+        _fill.Color = color.WithAlpha(50);
+        canvas.DrawRoundRect(
+            new SKRect(x - 4, top, x + NoteWidth + 4, bottom),
+            NoteRadius + 2, NoteRadius + 2, _fill);
+
+        // Main body — full note width
+        _fill.Color = color.WithAlpha(200);
+        canvas.DrawRoundRect(
+            new SKRect(x, top, x + NoteWidth, bottom),
+            NoteRadius, NoteRadius, _fill);
+
+        // Bright inner stripe (vertical centre)
+        float stripeW = NoteWidth * 0.18f;
+        float cx = x + NoteWidth / 2f;
+        _fill.Color = new SKColor(255, 255, 255, 100);
+        canvas.DrawRoundRect(
+            new SKRect(cx - stripeW / 2f, top + 4, cx + stripeW / 2f, bottom - 4),
+            3, 3, _fill);
+
+        // Head cap rectangle at the top end
+        var headRect = new SKRect(x, top - NoteHeight / 2f, x + NoteWidth, top + NoteHeight / 2f);
+        _fill.Color = color;
+        canvas.DrawRoundRect(headRect, NoteRadius, NoteRadius, _fill);
+        _fill.Color = new SKColor(255, 255, 255, 120);
+        var hl = new SKRect(headRect.Left + 4, headRect.Top + 2, headRect.Right - 4, headRect.Top + NoteHeight * 0.4f);
+        canvas.DrawRoundRect(hl, NoteRadius - 2, NoteRadius - 2, _fill);
     }
 
     // ── Splash + Judgment Text ───────────────────────────────────────────
 
     private void DrawSplash(SKCanvas canvas, float cx, float cy, HitJudgment judgment, float progress)
     {
-        float radius = 30 + progress * 40;
         byte alpha = (byte)(255 * (1 - progress));
 
-        var color = judgment switch
+        var baseColor = judgment switch
         {
-            HitJudgment.Perfect => PerfectColor.WithAlpha(alpha),
-            HitJudgment.Good    => GoodColor.WithAlpha(alpha),
-            _                   => MissColor.WithAlpha(alpha),
+            HitJudgment.Perfect => PerfectColor,
+            HitJudgment.Good    => GoodColor,
+            _                   => MissColor,
         };
 
-        _fill.Color = color;
-        canvas.DrawCircle(cx, cy, radius, _fill);
+        // ── Expanding ring
+        float ringR = 18 + progress * 55f;
+        _line.Color = baseColor.WithAlpha((byte)(180 * (1 - progress)));
+        _line.StrokeWidth = 3 - progress * 2f;
+        canvas.DrawCircle(cx, cy, ringR, _line);
 
-        // Judgment text — floats upward and fades over 0.3s
+        // ── Second faster ring (Perfect only)
+        if (judgment == HitJudgment.Perfect)
+        {
+            float ring2R = 10 + progress * 80f;
+            _line.Color = baseColor.WithAlpha((byte)(100 * (1 - progress)));
+            _line.StrokeWidth = 1.5f;
+            canvas.DrawCircle(cx, cy, ring2R, _line);
+        }
+
+        // ── Inner glow circle
+        float glowR = 22 * (1 - progress * 0.8f);
+        _fill.Color = baseColor.WithAlpha((byte)(120 * (1 - progress)));
+        canvas.DrawCircle(cx, cy, glowR, _fill);
+
+        // ── Burst particles (8 rays outward)
+        if (judgment != HitJudgment.Miss)
+        {
+            int particles = judgment == HitJudgment.Perfect ? 10 : 6;
+            float spread = 50 + progress * 30f;
+            for (int p = 0; p < particles; p++)
+            {
+                double angle = (p * Math.PI * 2.0 / particles) + progress * 0.5;
+                float px = cx + (float)(Math.Cos(angle) * spread * progress);
+                float py = cy + (float)(Math.Sin(angle) * spread * progress);
+                float pr = 3f * (1 - progress);
+                _fill.Color = baseColor.WithAlpha((byte)(200 * (1 - progress)));
+                canvas.DrawCircle(px, py, pr, _fill);
+            }
+        }
+
+        // ── Judgment text — floats upward
         string txt = judgment switch
         {
             HitJudgment.Perfect => "PERFECT",
             HitJudgment.Good    => "GOOD",
             _                   => "MISS",
         };
-        _text.TextSize = 16 + progress * 4;
-        _text.Color = color;
+        float textSize = judgment == HitJudgment.Perfect ? 18f + progress * 6f : 14f + progress * 4f;
+        _text.TextSize = textSize;
+        _text.Color = baseColor.WithAlpha(alpha);
         _text.TextAlign = SKTextAlign.Center;
-        canvas.DrawText(txt, cx, cy - 30 - progress * 20, _text);
+        canvas.DrawText(txt, cx, cy - 36 - progress * 30f, _text);
     }
 
-    // ── HUD: Score ───────────────────────────────────────────────────────
+    // ── HUD: Horizontal stat bar ─────────────────────────────────────────
+    //  Layout (left → right):  SCORE | COMBO | ACCURACY | ×MULT | SPD
+    //  Each tile: label (11px muted) above value (28-36px bold mono), fixed width
 
-    private void DrawScore(SKCanvas canvas, ScoreState state)
+    private static readonly SKColor GoldColor   = new(0xFF, 0xD7, 0x00);
+    private static readonly SKColor BlueColor   = new(0x34, 0x98, 0xDB);
+    private static readonly SKColor CyanColor   = new(0x38, 0xBD, 0xF8);
+    private static readonly SKColor OrangeColor = new(0xF3, 0x9C, 0x12);
+    private static readonly SKColor PurpleColor = new(0xC0, 0x84, 0xFC);
+
+    private void DrawHudBar(SKCanvas canvas, float w, ScoreState state, double speed)
     {
-        float y = HealthBarH + 30;
-        _mono.TextSize = 36;
-        _mono.Color = TextColor;
-        _mono.TextAlign = SKTextAlign.Left;
-        canvas.DrawText(state.Score.ToString("N0"), 24, y, _mono);
+        const float barH       = 62f;
+        const float topY       = 2f;   // sits just below the health bar gap
+        const float padding    = 16f;
+        const float tileW      = 120f;
+        const float radius     = 8f;
+        const float labelSize  = 10f;
+        const float valueSize  = 26f;
 
-        _text.TextSize = 13;
-        _text.Color = MutedText;
-        _text.TextAlign = SKTextAlign.Left;
-        canvas.DrawText("SCORE", 24, y + 18, _text);
-    }
+        // Five tiles: SCORE, COMBO, ACCURACY, ×MULT, SPEED
+        int tileCount = 5;
+        float barW = tileW * tileCount + padding * 2f;
+        float barX = (w - barW) / 2f;   // centred horizontally
+        float barY = HealthBarH + topY;
 
-    // ── HUD: Multiplier Badge ────────────────────────────────────────────
+        // Panel background
+        _fill.Color = new SKColor(0x0A, 0x0A, 0x14, 210);
+        canvas.DrawRoundRect(new SKRoundRect(new SKRect(barX, barY, barX + barW, barY + barH), radius), _fill);
 
-    private void DrawMultiplier(SKCanvas canvas, float w, int mult)
-    {
-        float x = w - 24;
-        float y = HealthBarH + 30;
+        // Subtle inner border
+        _line.Color = new SKColor(0xFF, 0xFF, 0xFF, 22);
+        _line.StrokeWidth = 1;
+        canvas.DrawRoundRect(new SKRoundRect(new SKRect(barX, barY, barX + barW, barY + barH), radius), _line);
 
-        string txt = $"×{mult}";
-        _mono.TextSize = 32;
-        _mono.TextAlign = SKTextAlign.Right;
-        _mono.Color = mult >= 6 ? AccentColor : TextColor;
-        canvas.DrawText(txt, x, y, _mono);
+        // Draw each tile
+        DrawHudTile(canvas, barX + padding + tileW * 0f, barY, tileW, barH,
+            "SCORE", state.Score.ToString("N0"), GoldColor, false);
 
-        // Glow at max multiplier
-        if (mult >= 6)
+        DrawHudTile(canvas, barX + padding + tileW * 1f, barY, tileW, barH,
+            "COMBO", state.Combo.ToString(), BlueColor, false);
+
+        DrawHudTile(canvas, barX + padding + tileW * 2f, barY, tileW, barH,
+            "ACCURACY", $"{state.Accuracy:F1}%", CyanColor, false);
+
+        bool isMax = state.Multiplier >= 6;
+        DrawHudTile(canvas, barX + padding + tileW * 3f, barY, tileW, barH,
+            "MULT", $"×{state.Multiplier}", isMax ? GoldColor : OrangeColor, isMax);
+
+        DrawHudTile(canvas, barX + padding + tileW * 4f, barY, tileW, barH,
+            "SPEED", $"×{speed:F2}", PurpleColor, false);
+
+        // Thin separator lines between tiles
+        _line.Color = new SKColor(0xFF, 0xFF, 0xFF, 18);
+        _line.StrokeWidth = 1;
+        for (int i = 1; i < tileCount; i++)
         {
-            _fill.Color = AccentColor.WithAlpha(30);
-            canvas.DrawRoundRect(new SKRect(x - 80, y - 30, x + 10, y + 10), 8, 8, _fill);
+            float sx = barX + padding + tileW * i;
+            canvas.DrawLine(sx, barY + 8, sx, barY + barH - 8, _line);
+        }
+    }
+
+    private void DrawHudTile(SKCanvas canvas, float x, float y, float w, float h,
+                              string label, string value, SKColor colour, bool glow)
+    {
+        float cx = x + w / 2f;
+
+        if (glow)
+        {
+            // Subtle warm glow behind max-multiplier tile
+            _fill.Color = colour.WithAlpha(18);
+            canvas.DrawRoundRect(new SKRoundRect(new SKRect(x + 4, y + 4, x + w - 4, y + h - 4), 6), _fill);
         }
 
-        _text.TextSize = 12;
-        _text.Color = MutedText;
-        _text.TextAlign = SKTextAlign.Right;
-        canvas.DrawText("MULTIPLIER", x, y + 16, _text);
+        // Label (small, muted, centred)
+        _text.TextSize = 10f;
+        _text.Color = new SKColor(0xFF, 0xFF, 0xFF, 130);
+        _text.TextAlign = SKTextAlign.Center;
+        canvas.DrawText(label, cx, y + 15f, _text);
+
+        // Value (large, coloured, centred)
+        _mono.TextSize = 26f;
+        _mono.Color = colour;
+        _mono.TextAlign = SKTextAlign.Center;
+        canvas.DrawText(value, cx, y + 48f, _mono);
     }
 
-    // ── HUD: Speed Indicator ─────────────────────────────────────────────
+    // ── HUD: Combo Display (centre-top, above hit zone) ──────────────────
+    // Milestones (10, 25, 50, 100, 200…) trigger a scale-pulse pop.
+    // Colour shifts: <10 white → blue → cyan → gold at ≥100.
 
-    private void DrawSpeedIndicator(SKCanvas canvas, float w, double speed)
-    {
-        float x = w - 24;
-        float y = HealthBarH + 78;
-
-        _mono.TextSize = 18;
-        _mono.Color = MutedText;
-        _mono.TextAlign = SKTextAlign.Right;
-        canvas.DrawText($"×{speed:F2}", x, y, _mono);
-
-        _text.TextSize = 10;
-        _text.Color = MutedText;
-        _text.TextAlign = SKTextAlign.Right;
-        canvas.DrawText("SPEED", x, y + 14, _text);
-    }
-
-    // ── HUD: Combo ───────────────────────────────────────────────────────
+    private static readonly int[] ComboMilestones = { 10, 25, 50, 100, 150, 200, 300, 500 };
 
     private void DrawCombo(SKCanvas canvas, float w, float hitY, ScoreState state)
     {
-        if (state.Combo < 5) return;
+        if (state.Combo < 2) return;
 
+        // Centred horizontally, sitting below the HUD bar
         float cx = w / 2f;
-        float cy = hitY - 80;
+        float cy = HealthBarH + 82f;
 
-        // Scale effect based on combo
-        float scale = Math.Min(1.5f, 1f + state.Combo * 0.005f);
-        _mono.TextSize = 42 * scale;
+        // Colour by milestone tier
+        SKColor comboColor = state.Combo >= 100 ? GoldColor
+            : state.Combo >= 50               ? CyanColor
+            : state.Combo >= 25               ? PurpleColor
+            :                                   BlueColor;
+
+        // Scale pop on milestone: scale 1.0 → 1.5, decays over ~0.5s
+        // We use combo value to detect milestone (no time parameter here, so use combo parity)
+        bool isMilestone = System.Array.IndexOf(ComboMilestones, state.Combo) >= 0;
+        float scale = isMilestone ? 1.35f : 1.0f;
+
+        // Combo fire-glow behind number for high combos
+        if (state.Combo >= 50)
+        {
+            float glowR = 28f * scale * (state.Combo >= 100 ? 1.3f : 1.0f);
+            _fill.Color = comboColor.WithAlpha(20);
+            canvas.DrawCircle(cx, cy - 14, glowR, _fill);
+        }
+
+        // Combo number
+        _mono.TextSize = 38f * scale;
         _mono.TextAlign = SKTextAlign.Center;
-
-        // Gradient-like from purple to gold
-        float t = Math.Clamp((state.Combo - 5f) / 45f, 0, 1);
-        byte r = (byte)(0xA7 + (0xF5 - 0xA7) * t);
-        byte g = (byte)(0x8B + (0x9E - 0x8B) * t);
-        byte b = (byte)(0xFA + (0x0B - 0xFA) * t);
-        _mono.Color = new SKColor(r, g, (byte)Math.Max(0, (int)b));
-
+        _mono.Color = comboColor;
         canvas.DrawText(state.Combo.ToString(), cx, cy, _mono);
 
-        _text.TextSize = 14;
-        _text.Color = MutedText;
+        // "COMBO" label below
+        _text.TextSize = 11f;
+        _text.Color = new SKColor(0xFF, 0xFF, 0xFF, 180);
         _text.TextAlign = SKTextAlign.Center;
-        canvas.DrawText("COMBO", cx, cy + 20, _text);
+        canvas.DrawText("COMBO", cx, cy + 16f, _text);
+
+        // ── Full Combo badge — gold "FC" pill to the right of the COMBO label
+        if (state.MissCount == 0 && state.TotalNotes > 0)
+        {
+            const float pillW = 28f, pillH = 15f;
+            float fcX = cx + 34f;   // clear right edge of "COMBO" text
+            float fcY = cy + 7f;    // vertically centred with "COMBO" label
+            _fill.Color = GoldColor.WithAlpha(28);
+            canvas.DrawRoundRect(new SKRect(fcX, fcY - pillH / 2f, fcX + pillW, fcY + pillH / 2f), 4, 4, _fill);
+            _line.Color = GoldColor.WithAlpha(160);
+            _line.StrokeWidth = 1f;
+            canvas.DrawRoundRect(new SKRect(fcX, fcY - pillH / 2f, fcX + pillW, fcY + pillH / 2f), 4, 4, _line);
+            _text.TextSize = 9.5f;
+            _text.Color = GoldColor;
+            _text.TextAlign = SKTextAlign.Center;
+            canvas.DrawText("FC", fcX + pillW / 2f, fcY + 3.5f, _text);
+        }
+
+        // Milestone ring flash (draw a fading ring when at milestone)
+        if (isMilestone)
+        {
+            _line.Color = comboColor.WithAlpha(140);
+            _line.StrokeWidth = 2f;
+            canvas.DrawCircle(cx, cy - 14, 38f, _line);
+        }
     }
 
     // ── HUD: Progress Bar ────────────────────────────────────────────────
@@ -476,17 +766,31 @@ public class GameRenderer : IDisposable
 
     private void DrawPauseOverlay(SKCanvas canvas, float w, float h)
     {
-        _fill.Color = new SKColor(0, 0, 0, 150);
+        // Just dim the background — buttons are drawn by the WPF overlay panel
+        _fill.Color = new SKColor(0, 0, 0, 120);
         canvas.DrawRect(0, 0, w, h, _fill);
+    }
 
-        _text.TextSize = 48;
-        _text.Color = TextColor;
-        _text.TextAlign = SKTextAlign.Center;
-        canvas.DrawText("PAUSED", w / 2, h / 2 - 20, _text);
+    // ── HUD: FPS counter (bottom-left corner) ───────────────────────────
 
-        _text.TextSize = 18;
-        _text.Color = MutedText;
-        canvas.DrawText("Press ESC to resume", w / 2, h / 2 + 25, _text);
+    private void DrawFps(SKCanvas canvas, float h)
+    {
+        string fpsText = $"{_fps:F0} FPS";
+        _mono.TextSize = 16;
+        _mono.TextAlign = SKTextAlign.Left;
+        _mono.Color = _fps >= 55 ? new SKColor(0x22, 0xC5, 0x5E, 170)  // green
+                    : _fps >= 30 ? new SKColor(0xF1, 0xC4, 0x0F, 170)  // yellow
+                    : new SKColor(0xE7, 0x4C, 0x3C, 170);              // red
+
+        // Small dark pill background so the text is readable over any backdrop
+        float textW = _mono.MeasureText(fpsText);
+        const float padX = 8f, padY = 4f;
+        const float bx = 16f;
+        float by = h - 36f;
+        _fill.Color = new SKColor(0x00, 0x00, 0x00, 110);
+        canvas.DrawRoundRect(new SKRect(bx - padX, by - padY, bx + textW + padX, by + 16f + padY), 5, 5, _fill);
+
+        canvas.DrawText(fpsText, bx, by + 14f, _mono);
     }
 
     public void Dispose()
@@ -515,3 +819,4 @@ public class OpponentState
     public int Combo { get; set; }
     public double Accuracy { get; set; }
 }
+

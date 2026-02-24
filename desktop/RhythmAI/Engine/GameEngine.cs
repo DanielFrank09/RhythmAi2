@@ -14,20 +14,21 @@ public class GameEngine
 {
     // ── Configuration ────────────────────────────────────────────────────
     public int LaneCount { get; set; } = 4;
-    public double ScrollSpeed { get; set; } = 550;
+    public double ScrollSpeed { get; set; } = 1100;
     public double SpeedMultiplier { get; set; } = 1.0;
     public HitWindow HitWindow { get; set; } = new();
     public string[] KeyBindings { get; set; } = { "D", "F", "J", "K" };
-    public double MissThreshold { get; set; } = 0.40;
+    public double MissThreshold { get; set; } = 0.50;
     public double SpawnLeadTime { get; set; } = 3.0;
     public double HitFadeDuration { get; set; } = 0.3;
+    public bool AutoPlay { get; set; }
 
     // Health bar config
     public bool MissHealthDip { get; set; } = true;
-    private const double HealthDrainPerSec = 0.02;
-    private const double MissHealthPenalty = 0.12;
-    private const double GoodHealthHeal = 0.04;
-    private const double PerfectHealthHeal = 0.08;
+    private const double HealthDrainPerSec = 0.012;
+    private const double MissHealthPenalty  = 0.08;
+    private const double GoodHealthDip      = MissHealthPenalty / 3.0;
+    private const double PerfectHealthHeal  = 0.10;
 
     // ── State ────────────────────────────────────────────────────────────
     public GameState State { get; private set; } = GameState.Idle;
@@ -41,6 +42,7 @@ public class GameEngine
 
     // Speed map (dynamic speed from audio energy)
     public double CurrentSpeedMapMult { get; private set; } = 1.0;
+    private double _targetSpeedMapMult = 1.0;
     private List<SpeedMapEntry> _speedMap = new();
 
     private List<BeatmapNote> _beatmapNotes = new();
@@ -68,6 +70,8 @@ public class GameEngine
         _nextNoteIndex = 0;
         _noteIdCounter = 0;
         _lastUpdateTime = -1;
+        CurrentSpeedMapMult = 1.0;
+        _targetSpeedMapMult = 1.0;
         Health = 1.0;
         Score.Reset();
         Notes.Clear();
@@ -96,10 +100,17 @@ public class GameEngine
         SetState(GameState.Paused);
     }
 
+    public void Resume()
+    {
+        if (State != GameState.Paused) return;
+        _audioPlayer?.Resume();
+        SetState(GameState.Playing);
+    }
+
     public void TogglePause()
     {
         if (State == GameState.Playing) Pause();
-        else if (State == GameState.Paused) Start();
+        else if (State == GameState.Paused) Resume();
     }
 
     public void Stop()
@@ -123,15 +134,18 @@ public class GameEngine
         double dt = _lastUpdateTime >= 0 ? Math.Max(0, songTime - _lastUpdateTime) : 0;
         _lastUpdateTime = songTime;
 
-        // Update speed map multiplier
-        UpdateSpeedMap(songTime);
+        // Update speed map multiplier (smooth transition)
+        UpdateSpeedMap(songTime, dt);
 
-        // Passive health drain
-        Health = Math.Max(0, Health - HealthDrainPerSec * dt);
-        if (Health <= 0)
+        // Passive health drain (disabled in auto-play)
+        if (!AutoPlay)
         {
-            EndGame(false);
-            return false;
+            Health = Math.Max(0, Health - HealthDrainPerSec * dt);
+            if (Health <= 0)
+            {
+                EndGame(false);
+                return false;
+            }
         }
 
         // Spawn notes
@@ -140,15 +154,22 @@ public class GameEngine
         // Update note positions
         UpdateNotes(songTime, canvasHeight);
 
-        // Check for misses
-        CheckMisses(songTime);
+        // Auto-play: hit notes automatically
+        if (AutoPlay) AutoHitNotes(songTime);
+
+        // Tick hold-note bonuses and auto-complete held notes that reach their end
+        TickHolds(songTime);
+
+        // Check for misses (disabled in auto-play)
+        if (!AutoPlay) CheckMisses(songTime);
 
         // Clean up splashes
         Splashes.RemoveAll(s => s.IsExpired(songTime));
 
         // Check for end of song
         if (duration > 0 && songTime >= duration - 0.5 &&
-            Notes.All(n => n.State != NoteState.Active))
+            _nextNoteIndex >= _beatmapNotes.Count &&
+            !Notes.Exists(n => n.State == NoteState.Active))
         {
             EndGame(true);
         }
@@ -188,23 +209,36 @@ public class GameEngine
             var judgment = Score.Judge(songTime - closest.Time);
             if (judgment.HasValue)
             {
-                closest.State = NoteState.Hit;
                 closest.Judgment = judgment.Value;
                 closest.JudgedAt = songTime;
 
+                if (closest.IsHold)
+                {
+                    // Hold note: mark it as being held — keep rendering the tail
+                    closest.State = NoteState.Active;
+                    closest.IsBeingHeld = true;
+                    closest.HoldHitTime = songTime;
+                    closest.HoldTickNext = songTime + 0.25; // first bonus tick in 250ms
+                }
+                else
+                {
+                    // Tap note: immediately complete
+                    closest.State = NoteState.Hit;
+                }
+
                 var (points, _) = Score.RegisterHit(judgment.Value, closest.HoldType);
 
-                // Health
                 if (judgment.Value == HitJudgment.Perfect)
                     Health = Math.Min(1.0, Health + PerfectHealthHeal);
                 else
-                    Health = Math.Min(1.0, Health + GoodHealthHeal);
+                    Health = Math.Max(0, Health - GoodHealthDip); // Good = small drain
 
                 Splashes.Add(new HitSplash
                 {
                     Lane = lane,
                     Judgment = judgment.Value,
                     StartTime = songTime,
+                    Duration = closest.IsHold ? 0.2 : 0.4,
                 });
                 NoteHit?.Invoke(closest, judgment.Value, points);
             }
@@ -215,7 +249,48 @@ public class GameEngine
     {
         if (lane < 0 || lane >= LaneCount) return;
         LanePressed[lane] = false;
+
+        double songTime = _audioPlayer?.CurrentTime ?? 0;
+
+        // Complete or fail any hold notes in this lane
+        foreach (var note in Notes)
+        {
+            if (!note.IsBeingHeld || note.Lane != lane) continue;
+            note.IsBeingHeld = false;
+
+            double holdEnd = note.Time + note.HoldDuration;
+            double completion = Math.Clamp((songTime - note.HoldHitTime) / note.HoldDuration, 0, 1);
+
+            if (completion >= 0.85)
+            {
+                // Good enough — give completion bonus and mark done
+                note.State = NoteState.Hit;
+                note.HoldCompleted = true;
+                note.JudgedAt = songTime;
+                int bonus = (int)(GetHoldBonus(note.HoldType) * completion * Score.State.Multiplier);
+                Score.AddBonusPoints(bonus);
+                Health = Math.Min(1.0, Health + PerfectHealthHeal * 0.5);
+                Splashes.Add(new HitSplash { Lane = lane, Judgment = HitJudgment.Perfect, StartTime = songTime });
+            }
+            else
+            {
+                // Released too early — penalise like a miss
+                note.State = NoteState.Missed;
+                note.JudgedAt = songTime;
+                Score.RegisterMiss();
+                if (MissHealthDip) Health = Math.Max(0, Health - MissHealthPenalty);
+                Splashes.Add(new HitSplash { Lane = lane, Judgment = HitJudgment.Miss, StartTime = songTime });
+            }
+        }
     }
+
+    private static int GetHoldBonus(HoldDuration? holdType) => holdType switch
+    {
+        Models.HoldDuration.Short  => 30,
+        Models.HoldDuration.Medium => 60,
+        Models.HoldDuration.Long   => 100,
+        _ => 20,
+    };
 
     public int KeyToLane(string key)
     {
@@ -225,21 +300,118 @@ public class GameEngine
         return -1;
     }
 
-    // ── Internals ────────────────────────────────────────────────────────
-
-    private void UpdateSpeedMap(double songTime)
+    private void TickHolds(double songTime)
     {
-        if (_speedMap.Count == 0) { CurrentSpeedMapMult = 1.0; return; }
-        double mult = 1.0;
-        foreach (var entry in _speedMap)
+        foreach (var note in Notes)
         {
-            if (songTime >= entry.Time) mult = entry.Multiplier;
-            else break;
+            if (!note.IsBeingHeld) continue;
+
+            double holdEnd = note.Time + note.HoldDuration;
+
+            // Award periodic tick bonuses every 250 ms while held
+            if (songTime >= note.HoldTickNext)
+            {
+                int tick = (int)(10 * Score.State.Multiplier);
+                Score.AddBonusPoints(tick);
+                note.HoldTickNext = songTime + 0.25;
+                // Show a small perfect splash to give feedback
+                Splashes.Add(new HitSplash
+                {
+                    Lane = note.Lane,
+                    Judgment = HitJudgment.Perfect,
+                    StartTime = songTime,
+                    Duration = 0.18,
+                });
+            }
+
+            // Auto-complete when note naturally reaches its end
+            if (songTime >= holdEnd)
+            {
+                note.IsBeingHeld = false;
+                note.State = NoteState.Hit;
+                note.HoldCompleted = true;
+                note.JudgedAt = songTime;
+                int bonus = GetHoldBonus(note.HoldType) * Score.State.Multiplier;
+                Score.AddBonusPoints(bonus);
+                Health = Math.Min(1.0, Health + PerfectHealthHeal);
+                Splashes.Add(new HitSplash { Lane = note.Lane, Judgment = HitJudgment.Perfect, StartTime = songTime });
+            }
         }
-        CurrentSpeedMapMult = mult;
     }
 
-    public double EffectiveSpeed => ScrollSpeed * CurrentSpeedMapMult;
+    // ── Auto-Play ──────────────────────────────────────────────────────
+
+    private void AutoHitNotes(double songTime)
+    {
+        foreach (var note in Notes)
+        {
+            if (note.State != NoteState.Active) continue;
+            if (note.IsBeingHeld) continue;
+
+            // Auto-hit when the note reaches its target time (within a small window)
+            double timeDiff = songTime - note.Time;
+            if (timeDiff >= -0.02 && timeDiff <= 0.05)
+            {
+                note.Judgment = HitJudgment.Perfect;
+                note.JudgedAt = songTime;
+
+                if (note.IsHold)
+                {
+                    note.IsBeingHeld = true;
+                    note.HoldHitTime = songTime;
+                    note.HoldTickNext = songTime + 0.25;
+                    LanePressed[note.Lane] = true;
+                }
+                else
+                {
+                    note.State = NoteState.Hit;
+                }
+
+                Score.RegisterHit(HitJudgment.Perfect, note.HoldType);
+                Health = Math.Min(1.0, Health + PerfectHealthHeal);
+
+                Splashes.Add(new HitSplash
+                {
+                    Lane = note.Lane,
+                    Judgment = HitJudgment.Perfect,
+                    StartTime = songTime,
+                    Duration = note.IsHold ? 0.2 : 0.4,
+                });
+            }
+        }
+    }
+
+    // ── Internals ────────────────────────────────────────────────────────
+
+    private void UpdateSpeedMap(double songTime, double dt)
+    {
+        // Determine target multiplier from pre-computed speed map
+        double target = 1.0;
+        if (_speedMap.Count > 0)
+        {
+            foreach (var entry in _speedMap)
+            {
+                if (songTime >= entry.Time) target = entry.Multiplier;
+                else break;
+            }
+        }
+        _targetSpeedMapMult = target;
+
+        // Exponential smoothing: tau ≈ 0.35 s — fast enough to be reactive,
+        // slow enough to eliminate the snap-stutter when speed changes occur.
+        if (dt > 0)
+        {
+            double alpha = 1.0 - Math.Exp(-dt / 0.35);
+            CurrentSpeedMapMult += alpha * (target - CurrentSpeedMapMult);
+        }
+        else
+        {
+            CurrentSpeedMapMult = target;
+        }
+    }
+
+    // EffectiveSpeed factors in the user/difficulty multiplier AND the audio-reactive map.
+    public double EffectiveSpeed => ScrollSpeed * SpeedMultiplier * CurrentSpeedMapMult;
 
     private void SpawnNotes(double songTime, double canvasHeight)
     {
@@ -266,8 +438,9 @@ public class GameEngine
         double hitZoneY = canvasHeight - 150;
         double speed = EffectiveSpeed;
 
-        foreach (var note in Notes)
+        for (int i = 0; i < Notes.Count; i++)
         {
+            var note = Notes[i];
             double timeDiff = note.Time - songTime;
             note.Y = (float)(hitZoneY - timeDiff * speed);
         }
@@ -278,6 +451,7 @@ public class GameEngine
         foreach (var note in Notes)
         {
             if (note.State != NoteState.Active) continue;
+            if (note.IsBeingHeld) continue;   // player is holding this — never auto-miss it
             if (songTime - note.Time > MissThreshold)
             {
                 note.State = NoteState.Missed;
@@ -324,6 +498,7 @@ public class GameEngine
             SongDuration = SongDuration,
             SpeedMultiplier = SpeedMultiplier,
             PlayedAt = DateTime.UtcNow,
+            AutoPlay = AutoPlay,
         };
 
         // Coin calculation

@@ -1,26 +1,42 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 
 namespace RhythmAI.Views;
 
 public partial class SettingsView : UserControl
 {
+    private readonly string[] _defaultKeys = { "D", "F", "J", "K" };
+    private readonly Button[] _keyButtons = new Button[4];
+    private int _recordingIndex = -1; // -1 = not recording
+
     public SettingsView()
     {
         InitializeComponent();
         Loaded += OnLoaded;
     }
 
+    // ── Lifecycle ────────────────────────────────────────────────────────
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _keyButtons[0] = KeyBtn0;
+        _keyButtons[1] = KeyBtn1;
+        _keyButtons[2] = KeyBtn2;
+        _keyButtons[3] = KeyBtn3;
+
         var s = App.Settings.Settings;
 
+        // FPS
+        SetFpsRadio(s.TargetFps);
+
         // Keys
-        Key1.Text = s.KeyBindings.Length > 0 ? s.KeyBindings[0] : "D";
-        Key2.Text = s.KeyBindings.Length > 1 ? s.KeyBindings[1] : "F";
-        Key3.Text = s.KeyBindings.Length > 2 ? s.KeyBindings[2] : "J";
-        Key4.Text = s.KeyBindings.Length > 3 ? s.KeyBindings[3] : "K";
+        for (int i = 0; i < 4; i++)
+        {
+            string key = s.KeyBindings.Length > i ? s.KeyBindings[i] : _defaultKeys[i];
+            _keyButtons[i].Content = key;
+        }
 
         // Audio
         MusicVolume.Value = s.MusicVolume;
@@ -28,73 +44,194 @@ public partial class SettingsView : UserControl
         MusicVolLabel.Text = $"{(int)(s.MusicVolume * 100)}%";
         SfxVolLabel.Text = $"{(int)(s.SfxVolume * 100)}%";
 
-        // Gameplay
-        TargetFps.Value = s.TargetFps;
-        FpsLabel.Text = s.TargetFps.ToString();
-        MissHealthDip.IsChecked = s.MissHealthDip;
-        GhostKey.IsChecked = s.GhostKeyEnabled;
-        BacktickRetry.IsChecked = s.BacktickRetryEnabled;
+        // Toggles
+        ToggleMissHealth.IsChecked = s.MissHealthDip;
+        ToggleGhostKey.IsChecked = s.GhostKeyEnabled;
+        ToggleBacktick.IsChecked = s.BacktickRetryEnabled;
+        ToggleFullScreen.IsChecked = s.FullScreen;
 
         // Health bar colour
         SetHealthColorRadio(s.HealthBarColor);
+
+        // Focus for key input
+        Focus();
     }
 
-    private void SetHealthColorRadio(string hex)
+    // ── FPS ──────────────────────────────────────────────────────────────
+
+    private void SetFpsRadio(int fps)
     {
-        HcGreen.IsChecked  = hex == "#22c55e";
-        HcBlue.IsChecked   = hex == "#3b82f6";
-        HcPurple.IsChecked = hex == "#a855f7";
-        HcRed.IsChecked    = hex == "#ef4444";
-        HcWhite.IsChecked  = hex == "#f8fafc";
-        // Default to green if none match
-        if (!HcGreen.IsChecked!.Value && !HcBlue.IsChecked!.Value &&
-            !HcPurple.IsChecked!.Value && !HcRed.IsChecked!.Value && !HcWhite.IsChecked!.Value)
-            HcGreen.IsChecked = true;
+        Fps60.IsChecked = fps == 60;
+        Fps100.IsChecked = fps == 100;
+        Fps120.IsChecked = fps == 120;
+        Fps144.IsChecked = fps == 144;
+        FpsUnlimited.IsChecked = fps <= 0 || (fps != 60 && fps != 100 && fps != 120 && fps != 144);
     }
 
-    private void HealthColor_Click(object sender, RoutedEventArgs e) { }
+    private void Fps_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton rb && rb.Tag is string tagStr && int.TryParse(tagStr, out int fps))
+        {
+            App.Settings.Settings.TargetFps = fps;
+            SaveSettings();
+        }
+    }
+
+    // ── Key Bindings ─────────────────────────────────────────────────────
+
+    private void KeyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tagStr && int.TryParse(tagStr, out int idx))
+        {
+            // Enter recording mode
+            _recordingIndex = idx;
+            btn.Content = "Press key...";
+            btn.FontSize = 11;
+            Focus(); // Ensure we receive key events
+        }
+    }
+
+    private void Settings_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (_recordingIndex >= 0 && _recordingIndex < 4)
+        {
+            // Record the key
+            string keyName = e.Key == Key.System ? e.SystemKey.ToString() : e.Key.ToString();
+            keyName = keyName.ToUpper();
+
+            _keyButtons[_recordingIndex].Content = keyName;
+            _keyButtons[_recordingIndex].FontSize = 16;
+
+            // Save
+            var bindings = App.Settings.Settings.KeyBindings;
+            if (bindings.Length < 4) bindings = new string[4];
+            bindings[_recordingIndex] = keyName;
+            App.Settings.Settings.KeyBindings = bindings;
+            SaveSettings();
+
+            _recordingIndex = -1;
+            e.Handled = true;
+            return;
+        }
+
+        // ESC to close
+        if (e.Key == Key.Escape)
+        {
+            Close_Click(sender, e);
+            e.Handled = true;
+        }
+    }
+
+    private void ResetKeys_Click(object sender, RoutedEventArgs e)
+    {
+        App.Settings.Settings.KeyBindings = new[] { "D", "F", "J", "K" };
+        for (int i = 0; i < 4; i++)
+        {
+            _keyButtons[i].Content = _defaultKeys[i];
+            _keyButtons[i].FontSize = 16;
+        }
+        SaveSettings();
+    }
+
+    // ── Volume ───────────────────────────────────────────────────────────
 
     private void Volume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (MusicVolLabel != null) MusicVolLabel.Text = $"{(int)(MusicVolume.Value * 100)}%";
-        if (SfxVolLabel != null) SfxVolLabel.Text = $"{(int)(SfxVolume.Value * 100)}%";
-        if (FpsLabel != null) FpsLabel.Text = ((int)TargetFps.Value).ToString();
+        if (MusicVolLabel == null || SfxVolLabel == null) return;
+
+        MusicVolLabel.Text = $"{(int)(MusicVolume.Value * 100)}%";
+        SfxVolLabel.Text = $"{(int)(SfxVolume.Value * 100)}%";
+
+        App.Settings.Settings.MusicVolume = MusicVolume.Value;
+        App.Settings.Settings.SfxVolume = SfxVolume.Value;
+        SaveSettings();
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
+    // ── Toggles ──────────────────────────────────────────────────────────
+
+    private void Toggle_Click(object sender, RoutedEventArgs e)
     {
-        var s = App.Settings.Settings;
-
-        s.KeyBindings = new[]
-        {
-            Key1.Text.Trim().ToUpper(),
-            Key2.Text.Trim().ToUpper(),
-            Key3.Text.Trim().ToUpper(),
-            Key4.Text.Trim().ToUpper(),
-        };
-
-        s.MusicVolume = MusicVolume.Value;
-        s.SfxVolume = SfxVolume.Value;
-        s.TargetFps = (int)TargetFps.Value;
-        s.MissHealthDip = MissHealthDip.IsChecked == true;
-        s.GhostKeyEnabled = GhostKey.IsChecked == true;
-        s.BacktickRetryEnabled = BacktickRetry.IsChecked == true;
-
-        // Health bar colour
-        string healthHex = "#22c55e";
-        if (HcBlue.IsChecked == true) healthHex = "#3b82f6";
-        else if (HcPurple.IsChecked == true) healthHex = "#a855f7";
-        else if (HcRed.IsChecked == true) healthHex = "#ef4444";
-        else if (HcWhite.IsChecked == true) healthHex = "#f8fafc";
-        s.HealthBarColor = healthHex;
-
-        App.Settings.Save();
-
-        // Visual feedback
-        MessageBox.Show("Settings saved!", "RhythmAI",
-            MessageBoxButton.OK, MessageBoxImage.Information);
+        App.Settings.Settings.MissHealthDip = ToggleMissHealth.IsChecked == true;
+        App.Settings.Settings.GhostKeyEnabled = ToggleGhostKey.IsChecked == true;
+        App.Settings.Settings.BacktickRetryEnabled = ToggleBacktick.IsChecked == true;
+        SaveSettings();
     }
 
-    private void Back_Click(object sender, RoutedEventArgs e)
-        => App.Navigation.NavigateTo(new MenuView());
+    private void FullScreen_Click(object sender, RoutedEventArgs e)
+    {
+        bool fullScreen = ToggleFullScreen.IsChecked == true;
+        App.Settings.Settings.FullScreen = fullScreen;
+        SaveSettings();
+        ApplyFullScreen(fullScreen);
+    }
+
+    private static void ApplyFullScreen(bool fullScreen)
+    {
+        var win = Application.Current.MainWindow;
+        if (win == null) return;
+        if (fullScreen)
+        {
+            // WPF quirk: must reset to Normal before changing WindowStyle,
+            // otherwise the Maximized bounds are calculated with the old style.
+            win.WindowState  = WindowState.Normal;
+            win.WindowStyle  = WindowStyle.None;
+            win.ResizeMode   = ResizeMode.NoResize;
+            win.WindowState  = WindowState.Maximized;
+        }
+        else
+        {
+            win.ResizeMode   = ResizeMode.CanResize;
+            win.WindowStyle  = WindowStyle.SingleBorderWindow;
+            win.WindowState  = WindowState.Normal;
+        }
+    }
+
+    // ── Health Bar Colour ────────────────────────────────────────────────
+
+    private void SetHealthColorRadio(string hex)
+    {
+        HcGreen.IsChecked = hex == "#22c55e";
+        HcRed.IsChecked = hex == "#ef4444";
+        HcBlue.IsChecked = hex == "#3b82f6";
+        HcYellow.IsChecked = hex == "#eab308";
+        HcWhite.IsChecked = hex == "#f8fafc";
+
+        // Default to green if none match
+        if (!HcGreen.IsChecked!.Value && !HcRed.IsChecked!.Value &&
+            !HcBlue.IsChecked!.Value && !HcYellow.IsChecked!.Value && !HcWhite.IsChecked!.Value)
+            HcGreen.IsChecked = true;
+    }
+
+    private void HealthColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton rb && rb.Tag is string hex)
+        {
+            App.Settings.Settings.HealthBarColor = hex;
+            SaveSettings();
+        }
+    }
+
+    // ── Close / Overlay ──────────────────────────────────────────────────
+
+    private void Overlay_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        // Clicked outside the panel — close settings
+        Close_Click(sender, e);
+    }
+
+    private void Panel_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        // Don't propagate clicks on the panel to the overlay
+        e.Handled = true;
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e)
+    {
+        SaveSettings();
+        App.Navigation.NavigateTo(new MenuView());
+    }
+
+    // ── Save ─────────────────────────────────────────────────────────────
+
+    private void SaveSettings() => App.Settings.Save();
 }

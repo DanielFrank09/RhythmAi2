@@ -18,8 +18,11 @@ public class ActiveNote
     public float Y { get; set; }
     public HitJudgment? Judgment { get; set; }
     public double JudgedAt { get; set; }
-    public bool IsBeingHeld { get; set; }
-    public bool HoldCompleted { get; set; }
+    public bool IsBeingHeld { get; set; }     // key still held on a hold note
+    public bool HoldCompleted { get; set; }   // hold released after reaching end
+    public double HoldHitTime { get; set; }   // songTime when hold head was pressed
+    public double HoldTickNext { get; set; }  // next time to award hold-tick bonus
+    public bool IsHold => HoldDuration > 0.05;
 }
 
 /// <summary>A visual splash effect when a note is hit or missed.</summary>

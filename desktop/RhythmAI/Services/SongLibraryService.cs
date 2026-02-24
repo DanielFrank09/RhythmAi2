@@ -1,4 +1,5 @@
 using System.IO;
+using NAudio.Wave;
 using RhythmAI.Models;
 
 namespace RhythmAI.Services;
@@ -21,28 +22,65 @@ public class SongLibraryService
         _settings = settings;
     }
 
+    /// <summary>Returns the built-in songs directory (music/ folder next to the executable).</summary>
+    public static string GetBuiltInMusicDir()
+    {
+        // Look for a 'music' folder next to the .exe, then walk up two levels (debug builds)
+        var baseDir = AppContext.BaseDirectory;
+        var candidates = new[]
+        {
+            Path.Combine(baseDir, "music"),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "music")),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "music")),
+        };
+        return candidates.FirstOrDefault(Directory.Exists) ?? Path.Combine(baseDir, "music");
+    }
+
     /// <summary>Scan the songs directory and refresh the library.</summary>
     public async Task ScanAsync()
     {
         await Task.Run(() =>
         {
-            var dir = _settings.Settings.SongsDirectory;
-            if (!Directory.Exists(dir))
+            var allSongs = new List<Song>();
+
+            // ── Built-in songs ──────────────────────────────────────────
+            var builtInDir = GetBuiltInMusicDir();
+            if (Directory.Exists(builtInDir))
             {
-                Directory.CreateDirectory(dir);
-                _songs = new List<Song>();
-                return;
+                var builtInFiles = Directory.GetFiles(builtInDir, "*.*", SearchOption.TopDirectoryOnly)
+                    .Where(f => AudioExtensions.Contains(Path.GetExtension(f)));
+
+                foreach (var f in builtInFiles)
+                {
+                    var info = new FileInfo(f);
+                    var name = Path.GetFileNameWithoutExtension(f);
+                    allSongs.Add(new Song
+                    {
+                        Id = ComputeSongId(name),
+                        Name = name,
+                        FilePath = f,
+                        FileName = info.Name,
+                        FileSize = info.Length,
+                        LastModified = info.LastWriteTimeUtc,
+                        IsBuiltIn = true,
+                        Duration = GetDuration(f),
+                    });
+                }
             }
 
-            var files = Directory.GetFiles(dir, "*.*", SearchOption.TopDirectoryOnly)
-                .Where(f => AudioExtensions.Contains(Path.GetExtension(f)))
-                .ToList();
+            // ── Personal songs ─────────────────────────────────────────
+            var personalDir = _settings.Settings.SongsDirectory;
+            if (!Directory.Exists(personalDir))
+                Directory.CreateDirectory(personalDir);
 
-            _songs = files.Select(f =>
+            var personalFiles = Directory.GetFiles(personalDir, "*.*", SearchOption.TopDirectoryOnly)
+                .Where(f => AudioExtensions.Contains(Path.GetExtension(f)));
+
+            foreach (var f in personalFiles)
             {
                 var info = new FileInfo(f);
                 var name = Path.GetFileNameWithoutExtension(f);
-                return new Song
+                allSongs.Add(new Song
                 {
                     Id = ComputeSongId(name),
                     Name = name,
@@ -50,8 +88,12 @@ public class SongLibraryService
                     FileName = info.Name,
                     FileSize = info.Length,
                     LastModified = info.LastWriteTimeUtc,
-                };
-            }).OrderBy(s => s.Name).ToList();
+                    IsBuiltIn = false,
+                    Duration = GetDuration(f),
+                });
+            }
+
+            _songs = allSongs.OrderBy(s => s.Name).ToList();
         });
     }
 
@@ -80,6 +122,46 @@ public class SongLibraryService
         return imported;
     }
 
+    /// <summary>Delete a personal song file from disk and refresh the library.</summary>
+    public async Task DeleteAsync(Song song)
+    {
+        if (song.IsBuiltIn) return;
+        await Task.Run(() =>
+        {
+            if (File.Exists(song.FilePath))
+                File.Delete(song.FilePath);
+        });
+        await ScanAsync();
+    }
+
+    /// <summary>Rename a personal song file on disk and refresh the library.</summary>
+    /// <returns>True on success.</returns>
+    public async Task<bool> RenameAsync(Song song, string newDisplayName)
+    {
+        if (song.IsBuiltIn) return false;
+        newDisplayName = newDisplayName.Trim();
+        if (string.IsNullOrEmpty(newDisplayName)) return false;
+
+        // Strip illegal filename chars
+        foreach (char c in Path.GetInvalidFileNameChars())
+            newDisplayName = newDisplayName.Replace(c, '_');
+
+        var dir = Path.GetDirectoryName(song.FilePath) ?? "";
+        var ext = Path.GetExtension(song.FilePath);
+        var newPath = Path.Combine(dir, newDisplayName + ext);
+
+        if (newPath == song.FilePath) return true;
+        if (File.Exists(newPath)) return false;
+
+        try
+        {
+            await Task.Run(() => File.Move(song.FilePath, newPath));
+            await ScanAsync();
+            return true;
+        }
+        catch { return false; }
+    }
+
     /// <summary>DJB2 hash matching the TypeScript songId generation.</summary>
     private static string ComputeSongId(string name)
     {
@@ -88,5 +170,15 @@ public class SongLibraryService
         foreach (char c in normalized)
             hash = ((hash << 5) + hash) + c;
         return $"song_{hash:x8}";
+    }
+
+    private static double GetDuration(string filePath)
+    {
+        try
+        {
+            using var reader = new AudioFileReader(filePath);
+            return reader.TotalTime.TotalSeconds;
+        }
+        catch { return 0; }
     }
 }

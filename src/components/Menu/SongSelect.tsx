@@ -13,7 +13,7 @@ import { isElectron as isElectronEnv } from '../../lib/localSongLibrary';
 import { computeSongId } from '../../lib/songId';
 
 /* ── Song source tab type ─────────────────────────────────────────────── */
-type SongTab = 'builtin' | 'personal' | 'youtube' | 'multiplayer';
+type SongTab = 'builtin' | 'personal' | 'youtube' | 'multiplayer' | 'old-website';
 
 interface SongEntry {
   id: string;
@@ -159,6 +159,7 @@ const BUILT_IN_SONGS: SongEntry[] = [
   { id: 'b21', name: 'Tell Me You Like', source: 'builtin', path: '/music/Tell me you like it (poodeemix).mp3' },
   { id: 'b22', name: 'The Perfect Pair', source: 'builtin', path: '/music/the perfect pair 0.mp3' },
   { id: 'b23', name: 'Bay City', source: 'builtin', path: '/music/黄昏のBAY CITY 0.mp3' },
+  { id: 'b24', name: 'ROSÉ & Bruno Mars - APT.', source: 'builtin', path: '/music/ROSÉ & Bruno Mars - APT. 0.mp3' },
 ];
 
 
@@ -168,6 +169,7 @@ const TAB_OPTIONS: { id: SongTab; label: string }[] = [
   { id: 'personal', label: 'Personal' },
   { id: 'youtube', label: 'YouTube' },
   { id: 'multiplayer', label: 'Multiplayer' },
+  { id: 'old-website', label: 'Old Website' },
 ];
 
 const DIFFICULTIES: { value: Difficulty; label: string; color: string }[] = [
@@ -1007,6 +1009,10 @@ export const SongSelect = ({ onStartGame, onStartBuiltMap, onEditBuiltMap, menuL
 
   /* Handlers */
   const handleTabChange = useCallback((tab: SongTab) => {
+    if (tab === 'old-website') {
+      window.open('/old/', '_blank', 'noopener,noreferrer');
+      return;
+    }
     setActiveTab(tab);
     setSelectedSongId(null);
     setSelectedDifficulty(null);

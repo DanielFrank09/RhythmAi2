@@ -208,8 +208,9 @@ public class MultiplayerClient : IDisposable
 
     public void Dispose()
     {
-        _cts?.Cancel();
+        try { _cts?.Cancel(); } catch { }
         _ws?.Dispose();
         _cts?.Dispose();
+        _cts = null;
     }
 }

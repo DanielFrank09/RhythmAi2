@@ -24,9 +24,21 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Resource Include="icon.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="appsettings.json">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+  </ItemGroup>
+
+  <!-- Bundle built-in songs from the repo music\ folder into the output -->
+  <ItemGroup>
+    <Content Include="..\..\music\**\*.mp3">
+      <Link>music\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>
