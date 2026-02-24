@@ -1,7 +1,6 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -91,24 +90,25 @@ public class FirebaseAuthService
         return _currentUser;
     }
 
-    // ── Google OAuth (PKCE — system browser + local loopback) ──────────
+    // ── Google OAuth (system browser + local loopback → Firebase code passthrough) ──
+    //
+    // Flow: We collect the authorization code via loopback listener, then pass it
+    // DIRECTLY to Firebase's signInWithIdp endpoint.  Firebase internally holds the
+    // Web Client secret and handles the code→token exchange with Google itself.
+    // This works regardless of which GCP project the app's OAuth client belongs to,
+    // because Firebase only ever sees its own Web Client credentials.
 
     public async Task<UserProfile> SignInWithGoogleAsync()
     {
         if (string.IsNullOrEmpty(_googleClientId))
-            throw new FirebaseAuthException(
-                "Google Client ID is not set. Add your GoogleClientId to appsettings.json. " +
-                "Create one at console.cloud.google.com → APIs & Services → Credentials → " +
-                "OAuth 2.0 Client IDs → Desktop app.");
+            throw new FirebaseAuthException("Google Client ID is not configured in appsettings.json.");
 
-        // PKCE
-        string codeVerifier  = GeneratePkceVerifier();
-        string codeChallenge = GeneratePkceChallenge(codeVerifier);
-        string state         = Guid.NewGuid().ToString("N");
-
+        string state       = Guid.NewGuid().ToString("N");
         int    port        = FindAvailablePort();
         string redirectUri = $"http://127.0.0.1:{port}/callback";
 
+        // Build auth URL — NO PKCE.  We hand the code to Firebase, and Firebase
+        // exchanges it using its own secret; it cannot also provide a code_verifier.
         string authUrl =
             "https://accounts.google.com/o/oauth2/v2/auth" +
             $"?client_id={Uri.EscapeDataString(_googleClientId)}" +
@@ -116,8 +116,6 @@ public class FirebaseAuthService
             "&response_type=code" +
             "&scope=openid%20email%20profile" +
             $"&state={state}" +
-            $"&code_challenge={codeChallenge}" +
-            "&code_challenge_method=S256" +
             "&access_type=offline" +
             "&prompt=select_account";
 
@@ -126,14 +124,13 @@ public class FirebaseAuthService
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
 
-        // Open system browser
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
         {
             FileName = authUrl,
             UseShellExecute = true,
         });
 
-        // Wait up to 3 minutes for the user to complete sign-in
+        // Wait up to 3 minutes
         using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromMinutes(3));
         HttpListenerContext context;
         try
@@ -145,22 +142,20 @@ public class FirebaseAuthService
             throw new FirebaseAuthException("Google sign-in timed out (3 minutes).");
         }
 
-        // Send a nice response to the browser tab
         const string successHtml =
-            "<html><head><meta charset=\"utf-8\"></head><body style='font-family:Segoe UI,sans-serif;text-align:center;padding:60px;" +
+            "<html><head><meta charset=\"utf-8\"></head>" +
+            "<body style='font-family:Segoe UI,sans-serif;text-align:center;padding:60px;" +
             "background:#0A0A0F;color:white'>" +
-            "<h2 style='color:#A78BFA'>✅ Signed in successfully!</h2>" +
-            "<p style='color:#94A3B8'>You can safely close this tab and return to Rhythm AI.</p>" +
+            "<h2 style='color:#A78BFA'>&#10003; Signed in successfully!</h2>" +
+            "<p style='color:#94A3B8'>You can close this tab and return to Rhythm AI.</p>" +
             "</body></html>";
         var buf = Encoding.UTF8.GetBytes(successHtml);
-        context.Response.ContentType  = "text/html";
+        context.Response.ContentType     = "text/html";
         context.Response.ContentLength64 = buf.Length;
         await context.Response.OutputStream.WriteAsync(buf);
         context.Response.Close();
-        
         listener.Stop();
 
-        // Parse query string
         var query         = ParseQueryString(context.Request.Url?.Query ?? "");
         string? code          = query.GetValueOrDefault("code");
         string? returnedState = query.GetValueOrDefault("state");
@@ -173,54 +168,19 @@ public class FirebaseAuthService
         if (returnedState != state)
             throw new FirebaseAuthException("OAuth state mismatch — possible CSRF.");
 
-        // Exchange code for tokens
-        var tokenResponse = await ExchangeGoogleCodeAsync(code, redirectUri, codeVerifier);
-        string googleIdToken  = tokenResponse["id_token"]?.ToString()
-            ?? throw new FirebaseAuthException("Google did not return an id_token.");
-        string googleAccToken = tokenResponse["access_token"]?.ToString() ?? "";
-
-        // Sign into Firebase with the Google credential
-        // Pass the actual redirectUri used so Firebase accepts the signInWithIdp call
-        return await FirebaseSignInWithGoogleTokenAsync(googleIdToken, googleAccToken, redirectUri);
+        // Hand the code to Firebase — Firebase exchanges it using its own internal
+        // Web Client credentials, so no client_secret is needed in this app.
+        return await FirebaseSignInWithCodeAsync(code, redirectUri);
     }
 
-    private async Task<JObject> ExchangeGoogleCodeAsync(string code, string redirectUri, string verifier)
-    {
-        var formData = new Dictionary<string, string>
-        {
-            ["code"]          = code,
-            ["client_id"]     = _googleClientId,
-            ["redirect_uri"]  = redirectUri,
-            ["grant_type"]    = "authorization_code",
-            ["code_verifier"] = verifier,
-        };
-        // If a client secret is set (Web-type OAuth client), include it
-        if (!string.IsNullOrEmpty(_googleClientSecret))
-            formData["client_secret"] = _googleClientSecret;
-
-        var form = new FormUrlEncodedContent(formData);
-        var resp = await _http.PostAsync("https://oauth2.googleapis.com/token", form);
-        var body = await resp.Content.ReadAsStringAsync();
-        if (!resp.IsSuccessStatusCode)
-        {
-            var err = JObject.Parse(body);
-            throw new FirebaseAuthException(
-                err["error_description"]?.ToString() ?? err["error"]?.ToString() ?? "Google token exchange failed.");
-        }
-        return JObject.Parse(body);
-    }
-
-    private async Task<UserProfile> FirebaseSignInWithGoogleTokenAsync(string googleIdToken, string accessToken, string redirectUri = "http://localhost")
+    private async Task<UserProfile> FirebaseSignInWithCodeAsync(string code, string redirectUri)
     {
         var url = $"https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key={_apiKey}";
 
-        // Use access_token (not id_token) in postBody so Firebase calls Google's
-        // userinfo endpoint instead of validating the JWT audience claim.
-        // This bypasses the "client ID not authorized for this project" error that
-        // occurs when the OAuth Desktop-app client is from a different GCP project.
+        // postBody: pass code + providerId — Firebase handles the token exchange internally
         var requestBody = new JObject
         {
-            ["postBody"]            = $"access_token={Uri.EscapeDataString(accessToken)}&providerId=google.com",
+            ["postBody"]            = $"code={Uri.EscapeDataString(code)}&providerId=google.com",
             ["requestUri"]          = redirectUri,
             ["returnIdpCredential"] = true,
             ["returnSecureToken"]   = true,
@@ -243,24 +203,6 @@ public class FirebaseAuthService
         AuthStateChanged?.Invoke(_currentUser);
         return _currentUser;
     }
-
-    // ── PKCE helpers ────────────────────────────────────────────────────
-
-    private static string GeneratePkceVerifier()
-    {
-        var bytes = new byte[32];
-        RandomNumberGenerator.Fill(bytes);
-        return Base64UrlEncode(bytes);
-    }
-
-    private static string GeneratePkceChallenge(string verifier)
-    {
-        var hash = SHA256.HashData(Encoding.ASCII.GetBytes(verifier));
-        return Base64UrlEncode(hash);
-    }
-
-    private static string Base64UrlEncode(byte[] bytes)
-        => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <summary>Minimal query-string parser (avoids System.Web dependency).</summary>
     private static Dictionary<string, string> ParseQueryString(string query)
