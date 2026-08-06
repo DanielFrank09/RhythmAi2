@@ -226,7 +226,7 @@ public class GameEngine
                     closest.State = NoteState.Hit;
                 }
 
-                var (points, _) = Score.RegisterHit(judgment.Value, closest.HoldType);
+                var (points, _) = Score.RegisterHit(judgment.Value, closest.HoldType, songTime);
 
                 if (judgment.Value == HitJudgment.Perfect)
                     Health = Math.Min(1.0, Health + PerfectHealthHeal);
@@ -367,7 +367,7 @@ public class GameEngine
                     note.State = NoteState.Hit;
                 }
 
-                Score.RegisterHit(HitJudgment.Perfect, note.HoldType);
+                Score.RegisterHit(HitJudgment.Perfect, note.HoldType, songTime);
                 Health = Math.Min(1.0, Health + PerfectHealthHeal);
 
                 Splashes.Add(new HitSplash

@@ -24,6 +24,10 @@ public class ScoreState
     public int MissCount { get; set; }
     public double Accuracy { get; set; } = 100.0;
 
+    /// <summary>SongTime at which Combo last crossed a milestone (see ScoreEngine.ComboMilestones).
+    /// Drives the decaying scale-pop/ring animation in GameRenderer.DrawCombo.</summary>
+    public double LastMilestoneTime { get; set; } = -10;
+
     public int TotalHits => PerfectCount + GoodCount;
     public int TotalNotes => TotalHits + MissCount;
 }

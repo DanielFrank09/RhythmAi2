@@ -89,6 +89,11 @@ public class GameRenderer : IDisposable
         // ── Health bar (top, full width)
         DrawHealthBar(canvas, w, engine.Health);
 
+        // ── Miss shake: brief punchy jolt on the play field only (not HUD/background)
+        var (shakeX, shakeY) = GetMissShakeOffset(engine);
+        canvas.Save();
+        canvas.Translate(shakeX, shakeY);
+
         // ── Highway
         DrawHighway(canvas, hwLeft, hwWidth, laneW, lanes, h, engine.SongTime, engine.EffectiveSpeed);
 
@@ -140,11 +145,13 @@ public class GameRenderer : IDisposable
             DrawSplash(canvas, cx, hitY, splash.Judgment, progress);
         }
 
+        canvas.Restore();
+
         // ── HUD: Horizontal stat bar (score | combo | accuracy | multiplier)
         DrawHudBar(canvas, w, engine.Score.State, engine.CurrentSpeedMapMult * engine.SpeedMultiplier);
 
         // ── HUD: Combo pop (centre-screen, big animated number)
-        DrawCombo(canvas, w, hitY, engine.Score.State);
+        DrawCombo(canvas, w, hitY, engine.Score.State, engine.SongTime);
 
         // ── HUD: Progress bar (very bottom)
         DrawProgressBar(canvas, w, h, engine.SongTime, engine.SongDuration);
@@ -616,13 +623,35 @@ public class GameRenderer : IDisposable
         canvas.DrawText(value, cx, y + 48f, _mono);
     }
 
+    // ── Miss shake ─────────────────────────────────────────────────────
+    // A short, sharp jolt on the play field when a note is missed — gives misses
+    // real weight instead of the note just quietly turning grey.
+    private const double MissShakeDuration = 0.15;
+
+    private static (float x, float y) GetMissShakeOffset(GameEngine engine)
+    {
+        double latestMiss = double.NegativeInfinity;
+        foreach (var s in engine.Splashes)
+            if (s.Judgment == HitJudgment.Miss && s.StartTime > latestMiss) latestMiss = s.StartTime;
+
+        double elapsed = engine.SongTime - latestMiss;
+        if (elapsed < 0 || elapsed >= MissShakeDuration) return (0, 0);
+
+        float t = (float)(1.0 - elapsed / MissShakeDuration); // 1 → 0
+        float mag = 6f * t * t; // ease-out
+        // Deterministic jitter direction per miss (derived from its timestamp) so it
+        // doesn't look identical every time but stays stable across the shake's frames.
+        float angle = (float)((latestMiss * 137.5) % (Math.PI * 2));
+        return (MathF.Cos(angle) * mag, MathF.Sin(angle) * mag * 0.6f);
+    }
+
     // ── HUD: Combo Display (centre-top, above hit zone) ──────────────────
     // Milestones (10, 25, 50, 100, 200…) trigger a scale-pulse pop.
     // Colour shifts: <10 white → blue → cyan → gold at ≥100.
 
-    private static readonly int[] ComboMilestones = { 10, 25, 50, 100, 150, 200, 300, 500 };
+    private const double MilestonePopDuration = 0.5;
 
-    private void DrawCombo(SKCanvas canvas, float w, float hitY, ScoreState state)
+    private void DrawCombo(SKCanvas canvas, float w, float hitY, ScoreState state, double songTime)
     {
         if (state.Combo < 2) return;
 
@@ -636,10 +665,12 @@ public class GameRenderer : IDisposable
             : state.Combo >= 25               ? PurpleColor
             :                                   BlueColor;
 
-        // Scale pop on milestone: scale 1.0 → 1.5, decays over ~0.5s
-        // We use combo value to detect milestone (no time parameter here, so use combo parity)
-        bool isMilestone = System.Array.IndexOf(ComboMilestones, state.Combo) >= 0;
-        float scale = isMilestone ? 1.35f : 1.0f;
+        // Scale pop on milestone: scale 1.35 → 1.0, decaying over ~0.5s from the moment
+        // the combo actually crossed the milestone (not just "combo happens to equal it").
+        double milestoneElapsed = songTime - state.LastMilestoneTime;
+        bool isMilestone = milestoneElapsed >= 0 && milestoneElapsed < MilestonePopDuration;
+        float milestoneT = isMilestone ? (float)(milestoneElapsed / MilestonePopDuration) : 1f;
+        float scale = isMilestone ? 1.35f - 0.35f * milestoneT : 1.0f;
 
         // Combo fire-glow behind number for high combos
         if (state.Combo >= 50)
@@ -678,12 +709,13 @@ public class GameRenderer : IDisposable
             canvas.DrawText("FC", fcX + pillW / 2f, fcY + 3.5f, _text);
         }
 
-        // Milestone ring flash (draw a fading ring when at milestone)
+        // Milestone ring flash: expands outward and fades as the pop decays
         if (isMilestone)
         {
-            _line.Color = comboColor.WithAlpha(140);
+            byte alpha = (byte)(140 * (1f - milestoneT));
+            _line.Color = comboColor.WithAlpha(alpha);
             _line.StrokeWidth = 2f;
-            canvas.DrawCircle(cx, cy - 14, 38f, _line);
+            canvas.DrawCircle(cx, cy - 14, 38f + 14f * milestoneT, _line);
         }
     }
 

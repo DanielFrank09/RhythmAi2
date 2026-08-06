@@ -26,6 +26,9 @@ public class ScoreEngine
         (0, 1), (5, 2), (10, 3), (20, 4), (30, 5), (50, 6),
     };
 
+    /// <summary>Combo counts that trigger the scale-pop/ring animation in GameRenderer.</summary>
+    public static readonly int[] ComboMilestones = { 10, 25, 50, 100, 150, 200, 300, 500 };
+
     // Points by judgment and hold type
     private static int GetBasePoints(HitJudgment judgment, HoldDuration? holdType)
     {
@@ -66,12 +69,13 @@ public class ScoreEngine
     }
 
     /// <summary>Register a successful hit. Returns (points awarded, current multiplier).</summary>
-    public (int points, int multiplier) RegisterHit(HitJudgment judgment, HoldDuration? holdType = null)
+    public (int points, int multiplier) RegisterHit(HitJudgment judgment, HoldDuration? holdType = null, double songTime = 0)
     {
         var s = State;
         s.Combo++;
         if (s.Combo > s.MaxCombo) s.MaxCombo = s.Combo;
         s.Multiplier = ComputeMultiplier(s.Combo);
+        if (Array.IndexOf(ComboMilestones, s.Combo) >= 0) s.LastMilestoneTime = songTime;
 
         int basePoints = GetBasePoints(judgment, holdType);
         int points = basePoints * s.Multiplier;

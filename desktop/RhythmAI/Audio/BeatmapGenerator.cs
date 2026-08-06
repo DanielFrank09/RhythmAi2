@@ -22,10 +22,11 @@ public class BeatmapGenerator
         //                         Sens   LaneGap  GlobGap  Chord  Density  Lanes  Floor  Hold   MinSust
         [Difficulty.Easy]    = new(0.25,  0.60,    0.45,    1,     0.28,    3,     0.38,  0.35,  0.8),
         [Difficulty.Medium]  = new(0.40,  0.40,    0.30,    1,     0.48,    4,     0.22,  0.45,  0.5),
-        // Hard: quarter-note feel — musical, breathing gaps, never overwhelming
-        // Density 0.28 keeps only strongest beats; StrengthFloor 0.36 cuts weak hits;
-        // larger lane/global gap = clear separation between notes.
-        [Difficulty.Hard]    = new(0.52,  0.48,    0.38,    1,     0.28,    4,     0.36,  0.50,  0.4),
+        // Hard: eighth-note feel — musical phrases with breathing gaps; slightly more
+        // dense than before so it stays engaging.  Vocal pass adds melody tracking.
+        // Density 0.36 keeps strong+medium beats; StrengthFloor 0.30 passes more onsets;
+        // lane/global gap tightened so runs feel snappy without being spammy.
+        [Difficulty.Hard]    = new(0.55,  0.42,    0.32,    1,     0.36,    4,     0.30,  0.50,  0.4),
         [Difficulty.Extreme] = new(0.66,  0.20,    0.15,    2,     0.72,    4,     0.12,  0.65,  0.32),
         [Difficulty.Deadly]  = new(0.78,  0.14,    0.10,    3,     0.88,    4,     0.08,  0.82,  0.25),
     };
@@ -120,6 +121,10 @@ public class BeatmapGenerator
         // 10b. Apply pattern shaping for Hard+ (stairs, rolls, alternating)
         if (difficulty >= Difficulty.Hard)
             notes = ApplyPatterns(notes, detection.Bpm, activeLanes, laneOffset, rng);
+
+        // 10c. Soft intro ramp — thin the first couple seconds so the player eases
+        // into the song instead of getting hit with full density on note one.
+        notes = ApplyIntroRamp(notes, difficulty);
 
         // 11. Apply hold notes for sustained regions
         notes = ApplyHolds(notes, profile, rng);
@@ -435,10 +440,10 @@ public class BeatmapGenerator
             rmsEnergy[f] = Math.Sqrt(sum / (end - start));
         }
         // Global mean for threshold
-        // Hard uses a HIGH threshold (0.85) so grid-fill only adds notes on very strong beats.
-        // Extreme/Deadly drop back to 0.50 for dense 16th-note fills.
+        // Hard uses a moderate threshold (0.68) — catches strong on-beat moments
+        // without flooding the lane.  Extreme/Deadly get the dense 16th-note fill.
         double meanRms = rmsEnergy.Average();
-        double threshold = difficulty == Difficulty.Hard  ? meanRms * 0.85
+        double threshold = difficulty == Difficulty.Hard  ? meanRms * 0.68
                          : difficulty >= Difficulty.Extreme ? meanRms * 0.50
                          : meanRms * 0.70;
 
@@ -463,10 +468,9 @@ public class BeatmapGenerator
                 bool isOnBeat  = isQuarter ||
                     Math.Abs(((t - phase) % (beatLen / 2.0) + beatLen) % (beatLen / 2.0)) < fillGrid * 0.5;
 
-                // For Hard, set a very high bar — only the strongest on-beat positions.
-                // The high base threshold (0.85) combined with this multiplier (1.6) means
-                // grid-fill notes only appear at ~1.36x the mean RMS, cutting spam dramatically.
-                double energyMult = difficulty == Difficulty.Hard ? 1.6 : (isOnBeat ? 0.6 : 1.0);
+                // Hard uses 1.2x so fill only appears at ~0.82x the mean RMS —
+                // musical on-beat positions without spam.
+                double energyMult = difficulty == Difficulty.Hard ? 1.2 : (isOnBeat ? 0.6 : 1.0);
                 double energyThresh = threshold * energyMult;
                 if (energy >= energyThresh)
                 {
@@ -492,8 +496,6 @@ public class BeatmapGenerator
 
         double beatLen   = 60.0 / bpm;
         double streamGap = beatLen / 3.0; // anything tighter than ~1/3 beat = a stream
-        // Max run before a forced rest: 8 notes then a break
-        const int MaxRunBeforeRest = 8;
 
         // Sort first
         notes = notes.OrderBy(n => n.Time).ToList();
@@ -511,10 +513,13 @@ public class BeatmapGenerator
             int len = streamEnd - streamStart + 1;
             if (len >= 4)
             {
-                // Cap long runs to MaxRunBeforeRest so the player gets a natural break
-                int runEnd = Math.Min(streamEnd, streamStart + MaxRunBeforeRest - 1);
+                // Cap long runs before a forced rest so the player gets a natural break.
+                // The cap itself varies (6-10 notes) rather than a fixed 8 — a variable-ratio
+                // break point reads as more organic and keeps runs from feeling mechanical.
+                int maxRunBeforeRest = 6 + rng.Next(5);
+                int runEnd = Math.Min(streamEnd, streamStart + maxRunBeforeRest - 1);
 
-                int patChoice = rng.Next(6);
+                int patChoice = rng.Next(8); // patterns 0-7
                 ApplyStreamPattern(notes, streamStart, runEnd, activeLanes, laneOffset, patChoice);
 
                 // If there were more notes after the cap, leave a gap by skipping them
@@ -582,13 +587,67 @@ public class BeatmapGenerator
                     notes[i].Lane = tLane + (i - start) % 2;
                 break;
             }
-            default: // Cascade: 0 1 2 3 0 1 2 3
+            case 5: // Cascade: 0 1 2 3 0 1 2 3
             {
                 for (int i = start; i <= end; i++)
                     notes[i].Lane = laneOffset + (i - start) % activeLanes;
                 break;
             }
+            case 6: // Zigzag-skip: 0 2 1 3 0 2 1 3 — wide then narrow, crosses centre
+            {
+                // Creates satisfying left-right crossing feel without being a simple stair
+                int[] skip = { 0, 2, 1, 3 };
+                for (int i = start; i <= end; i++)
+                    notes[i].Lane = laneOffset + skip[(i - start) % Math.Min(4, activeLanes)];
+                break;
+            }
+            case 7: // Syncopated cross: 0 3 1 2 0 3 1 2 — outer pair then inner pair
+            {
+                // Big jump followed by a tighter pair — feels like a satisfying "catch"
+                int[] cross = { 0, activeLanes - 1, 1, activeLanes - 2 };
+                for (int i = start; i <= end; i++)
+                    notes[i].Lane = laneOffset + Math.Clamp(cross[(i - start) % 4], 0, activeLanes - 1);
+                break;
+            }
+            default: // Fallback to staircase
+            {
+                int dir = 1; int lane = laneOffset;
+                for (int i = start; i <= end; i++)
+                {
+                    notes[i].Lane = lane;
+                    lane += dir;
+                    if (lane >= laneOffset + activeLanes) { lane = laneOffset + activeLanes - 2; dir = -1; }
+                    if (lane <  laneOffset)               { lane = laneOffset + 1;               dir =  1; }
+                }
+                break;
+            }
         }
+    }
+
+    // ── Intro ramp ─────────────────────────────────────────────────────────
+    // Thins the opening seconds of the map so the player has a moment to read
+    // the highway and lock into the rhythm before density ramps up to normal.
+    // Easy is already sparse enough on its own, so it's left untouched.
+    private const double IntroRampWindow = 2.5;
+
+    private static List<BeatmapNote> ApplyIntroRamp(List<BeatmapNote> notes, Difficulty difficulty)
+    {
+        if (difficulty == Difficulty.Easy || notes.Count < 6) return notes;
+
+        var sorted = notes.OrderBy(n => n.Time).ToList();
+        var kept = new List<BeatmapNote>(sorted.Count);
+        var seenPerLane = new Dictionary<int, int>();
+
+        foreach (var n in sorted)
+        {
+            if (n.Time >= IntroRampWindow) { kept.Add(n); continue; }
+
+            int seen = seenPerLane.TryGetValue(n.Lane, out var c) ? c : 0;
+            seenPerLane[n.Lane] = seen + 1;
+            if (seen % 2 == 0) kept.Add(n); // keep every other note per lane within the ramp
+        }
+
+        return kept;
     }
 
     // rng2 helper (static, uses a global cheap rng to avoid needing the SeededRng instance)
@@ -644,7 +703,10 @@ public class BeatmapGenerator
         }
 
         // Minimum gap between vocal-derived notes (wider on easier difficulties)
-        double minGap = difficulty <= Difficulty.Hard ? 0.42 : 0.26;
+        // Hard gets 0.35 s — tight enough to track melody phrases, loose enough to breathe.
+        double minGap = difficulty <= Difficulty.Medium ? 0.48
+                      : difficulty == Difficulty.Hard   ? 0.35
+                      : 0.26;
 
         // Index existing note slots so we never double-up
         var covered = new HashSet<long>();
@@ -658,16 +720,31 @@ public class BeatmapGenerator
             // Must be a clear local peak in smoothed vocal ratio
             if (smoothed[f] < smoothed[f - 1] || smoothed[f] < smoothed[f + 1]) continue;
 
-            // Vocal must be significantly more prominent than its own average
-            // (2.4x mean = only the clearest lyric moments)
-            if (smoothed[f] < meanRatio * 2.4) continue;
+            // Vocal must be clearly more prominent than the running average.
+            // Hard uses 1.85x — catches verse/chorus phrases, not just loud shouts.
+            // Extreme+ stays at 2.4x since it already has dense beat coverage.
+            double ratioThreshold = difficulty == Difficulty.Hard ? 1.85 : 2.4;
+            if (smoothed[f] < meanRatio * ratioThreshold) continue;
 
             double t = f * frameDur;
             long slot = (long)Math.Round(t / minGap);
             if (covered.Contains(slot)) continue;
 
-            // Assign to the inner (vocal) lanes: lanes 1 or 2 of the active range
-            int innerIdx = activeLanes > 2 ? 1 + rng.Next(Math.Min(2, activeLanes - 1)) : rng.Next(activeLanes);
+            // Hard: spread vocal notes across all lanes for interesting cross-patterns.
+            // Easier modes keep them inner (1-2) so they don't collide with drum-bass lanes.
+            int innerIdx;
+            if (difficulty == Difficulty.Hard)
+            {
+                // Alternate between outer and inner lanes for a melodic staircase feel:
+                // use note index to ping-pong: 0→lane1, 1→lane2, 2→lane3, 3→lane0 …
+                int noteNum = newNotes.Count;
+                int[] vocalLaneOrder = { 1, 2, 3, 0 }; // inner-first, then outer
+                innerIdx = vocalLaneOrder[noteNum % 4] % activeLanes;
+            }
+            else
+            {
+                innerIdx = activeLanes > 2 ? 1 + rng.Next(Math.Min(2, activeLanes - 1)) : rng.Next(activeLanes);
+            }
             int lane = Math.Clamp(laneOffset + innerIdx, laneOffset, laneOffset + activeLanes - 1);
 
             newNotes.Add(new BeatmapNote { Time = Math.Max(0, t), Lane = lane });
@@ -723,9 +800,20 @@ public class BeatmapGenerator
             int idx = rng.Next(candidates.Count);
             var note = candidates[idx];
 
-            // Find next note in same lane
+            // Find the neighboring notes in the same lane
             var nextInLane = notes.Where(n => n.Lane == note.Lane && n.Time > note.Time)
                 .OrderBy(n => n.Time).FirstOrDefault();
+            var prevInLane = notes.Where(n => n.Lane == note.Lane && n.Time < note.Time)
+                .OrderByDescending(n => n.Time).FirstOrDefault();
+
+            // Never chain a hold directly onto another hold in the same lane — the
+            // player needs a plain tap to release/re-grab between sustains, otherwise
+            // it reads as one long "hold inside a hold".
+            if (nextInLane?.HoldType != null || prevInLane?.HoldType != null)
+            {
+                candidates.RemoveAt(idx);
+                continue;
+            }
 
             double maxDuration = nextInLane != null
                 ? Math.Min(nextInLane.Time - note.Time - 0.1, 2.0)
